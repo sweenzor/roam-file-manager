@@ -227,6 +227,71 @@ try {
   await waitFor('a picture in a tile', () => evalIn(() => [...document.querySelectorAll('.rfm-view .rfm-tile img')].some((i) => i.complete && i.naturalWidth > 0)), 15000).then(
     () => check('a tile shows the uploaded picture', true), () => check('a tile shows the uploaded picture', false));
   await shot('thumbnails');
+  // ---- what files the browser can't draw look like: HEIC, TIFF, a PDF's first page, text, Office documents ----
+  {
+    const dir = path.join(import.meta.dirname, 'samples');
+    const samples = fs.readdirSync(dir).filter((f) => f !== 'README.md').map((f) => ({ name: `look-${RUN}-${f}`, b64: fs.readFileSync(path.join(dir, f)).toString('base64') }));
+    const up = await evalIn(async ([samples, pageUid]) => {
+      const api = window.roamAlphaAPI, out = {};
+      for (const s of samples) {
+        const bytes = Uint8Array.from(atob(s.b64), (c) => c.charCodeAt(0));
+        const md = await api.file.upload({ file: new File([bytes], s.name), toast: { hide: true } });
+        out[s.name] = md.match(/https:\/\/firebasestorage[^\s)}]+/)[0];
+      }
+      // for the record: what Roam itself does with a HEIC photo in a block
+      const heic = Object.keys(out).find((n) => n.endsWith('.heic'));
+      const uid = api.util.generateUID();
+      await api.data.block.create({ location: { 'parent-uid': pageUid, order: 'last' }, block: { uid, string: `![](${out[heic]})` } });
+      return { urls: out, heicBlock: uid };
+    }, [samples, pageUid]);
+    for (const [n, u] of Object.entries(up.urls)) urls[`look ${n}`] = u;
+    await search(`look-${RUN}`);
+    const looks = () => evalIn(() => Object.fromEntries([...document.querySelectorAll('.rfm-view .rfm-tile')].map((t) => {
+      const pic = t.querySelector('.rfm-tile-pic'), img = pic.querySelector('img'), text = pic.querySelector('.rfm-text');
+      return [t.querySelector('.rfm-tile-name')?.textContent ?? '', img ? (img.complete && img.naturalWidth ? 'picture' : 'loading') : text ? `text:${text.textContent.slice(0, 30)}` : 'icon'];
+    })));
+    await waitFor('a look on every sample tile', async () => { const l = await looks(); return Object.keys(l).length === samples.length && Object.values(l).every((v) => v !== 'icon' && v !== 'loading'); }, 60000).catch(() => {});
+    const l = await looks();
+    log('looks', JSON.stringify(l));
+    const look = (end) => Object.entries(l).find(([n]) => n.endsWith(end))?.[1] ?? 'missing';
+    check('a HEIC photo shows its picture (libheif in the worker)', look('meadow.heic') === 'picture', look('meadow.heic'));
+    check('a TIFF shows its picture', look('meadow.tif') === 'picture', look('meadow.tif'));
+    check('a .jpe picture is drawn as a picture', look('meadow.jpe') === 'picture', look('meadow.jpe'));
+    check("a PDF shows its first page (Roam's own pdf.js)", look('tile-order.pdf') === 'picture', look('tile-order.pdf'));
+    check('a Word document shows the picture it saved of itself', look('brief-with-thumbnail.docx') === 'picture', look('brief-with-thumbnail.docx'));
+    check('Word, PowerPoint and Excel files without a saved picture show their first lines', look('joinery-brief.docx').startsWith('text:Joinery brief') && look('kitchen-plan.pptx').startsWith('text:Kitchen plan') && look('quotes.xlsx').startsWith('text:Item\tSupplier'), [look('joinery-brief.docx'), look('kitchen-plan.pptx'), look('quotes.xlsx')].join(' | '));
+    check('txt, md, csv, tsv and json show their first lines; json laid out', ['shopping-list.txt', 'notes.md', 'cabinet-sizes.csv', 'cabinet-sizes.tsv'].every((f) => look(f).startsWith('text:') && look(f).length > 10) && look('budget.json').startsWith('text:{\n  "room"'), ['shopping-list.txt', 'notes.md', 'cabinet-sizes.csv', 'cabinet-sizes.tsv', 'budget.json'].map(look).join(' | '));
+    check('a web page shows its words, no markup and no script run', look('paint-guide.html').startsWith('text:Painting cabinets') && !(await evalIn(() => !!document.querySelector('.bp3-dialog, [role=alertdialog]'))), look('paint-guide.html'));
+    await shot('looks');
+    // the larger preview on a list row
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the list', () => evalIn(() => !!document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')), 5000);
+    const hoverPreview = async (end) => {
+      await roam.page.mouse.move(5, 5); await sleep(400);
+      const thumb = roam.page.locator(`${VIEW} .rm-pages-row`, { hasText: end }).first().locator('.rfm-thumb, .rfm-thumb-icon').first();
+      await thumb.hover();
+      return waitFor(`the preview of ${end}`, () => evalIn(() => { const p = document.querySelector('.rfm-preview'); return !!p && (!!p.querySelector('.rfm-text') || !!p.querySelector('img')?.naturalWidth); }), 10000).then(() => true, () => false);
+    };
+    check('hovering a HEIC row shows the photo larger', await hoverPreview('meadow.heic'));
+    await shot('look-preview-heic');
+    check('hovering a json row shows more of its lines', await hoverPreview('budget.json'));
+    await shot('look-preview-json');
+    await roam.page.mouse.move(5, 5);
+    // for the record: Roam's own block with the HEIC in it
+    await evalIn((uid) => window.roamAlphaAPI.ui.mainWindow.openBlock({ block: { uid } }), up.heicBlock);
+    await sleep(4000);
+    log("Roam's own block with a HEIC:", await evalIn(() => { const i = document.querySelector('.roam-article img'); return i ? `img ${i.complete ? 'complete' : 'loading'}, naturalWidth ${i.naturalWidth}` : 'no img'; }));
+    await shot('roam-block-heic');
+    // the samples go again now, so that the checks below see the graph as before (the clean-up at the end catches any left)
+    await evalIn(async ([urls, uid]) => {
+      await window.roamAlphaAPI.data.block.delete({ block: { uid } });
+      for (const url of urls) await window.roamAlphaAPI.file.delete({ url }).catch(() => {});
+    }, [Object.values(up.urls), up.heicBlock]);
+    await openAllFiles();
+    await search('');
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the tiles', () => evalIn(() => document.querySelectorAll('.rfm-view .rfm-tile').length > 0), 5000);
+  }
   await roam.page.click(`${VIEW} .rfm-grid-button`);
   await waitFor('the list again', () => evalIn(() => !document.querySelector('.rfm-view .rfm-tile') && !!document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')), 5000);
   check('the button goes back to the list', true);

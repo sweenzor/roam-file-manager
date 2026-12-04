@@ -95,6 +95,17 @@ Hover over a video to play it. It starts without sound, and its controls turn th
 
 A video's small picture in the list is a frame of the video itself.
 
+Files your browser can't show by itself get a picture too, and hovering shows it larger:
+
+| File | Its picture |
+|---|---|
+| **iPhone photos** (HEIC, HEIF) and **TIFF** | The photo. |
+| **PDF** | Its first page, drawn with the same PDF reader Roam uses. |
+| **Word, Excel, PowerPoint, OpenDocument, Pages, Numbers, Keynote** | The picture of the first page the app saved in the file, if it saved one; otherwise the first lines of text, or the first rows of the first sheet. |
+| **Text** (txt, md, csv, tsv, json, html, code, ...) | The first lines. JSON is laid out, and a web page shows its words: nothing in it runs. |
+
+![Thumbnails of a HEIC photo, a TIFF, a PDF, Word and Excel files and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/main/docs/images/looks.png)
+
 ## Mentions
 
 **Mentions** counts the blocks a file is in. Click the count to open those blocks in the right sidebar,
@@ -186,9 +197,18 @@ recording on a computer without HEVC support) keeps the video icon.
 </details>
 
 <details>
+<summary><b>Photos, PDFs and documents</b></summary>
+
+An iPhone photo (HEIC) or a TIFF is decoded by File Manager itself, on your computer: the decoders
+(libheif and UTIF) are part of the extension and start only when such a file is first shown. A PDF's first
+page is drawn by the PDF reader Roam ships for its own PDF viewer. A document is read for the picture its
+app saved in it, or its first lines. Each picture is made once and kept on your device, like a video's.
+</details>
+
+<details>
 <summary><b>What's kept, and where</b></summary>
 
-File sizes, upload dates, video pictures and the list of files File Manager has seen are kept on your
+File sizes, upload dates, the pictures made of videos, photos and documents, and the list of files File Manager has seen are kept on your
 device, so each computer you use builds its own. Nothing is written to your graph, and nothing is sent
 anywhere except to Roam's own file storage, to read a file's size and date and to delete the files you
 confirm. In a local graph it reads the files where Roam's desktop app shows them to Roam, for their

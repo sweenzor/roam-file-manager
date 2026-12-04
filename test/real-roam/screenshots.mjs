@@ -283,6 +283,37 @@ async function main() {
   await waitFor('the video\'s still in its tile', () => evalIn((v) => !!document.querySelector(`${v} .rfm-tile video[poster]`), VIEW), 30000);
   await parkMouse();
   await snap('thumbnails', await boxOf(`${VIEW} .rm-pages-toolbar, ${VIEW} .rfm-tile`, 12));
+  // Files the browser can't show by itself: a HEIC photo, a TIFF, a PDF's first page, Office files, text.
+  // The made-up files of samples/ (see its README), uploaded for this picture and deleted right after.
+  {
+    const dir = path.join(import.meta.dirname, 'samples');
+    const pick = ['meadow.heic', 'tile-order.pdf', 'brief-with-thumbnail.docx', 'quotes.xlsx', 'notes.md', 'budget.json', 'kitchen-plan.pptx', 'meadow.tif', 'cabinet-sizes.csv', 'shopping-list.txt'];
+    const samples = pick.map((f) => ({ name: f, b64: fs.readFileSync(path.join(dir, f)).toString('base64') }));
+    const looked = await evalIn(async (samples) => {
+      const out = [];
+      for (const s of samples) {
+        const bytes = Uint8Array.from(atob(s.b64), (c) => c.charCodeAt(0));
+        const md = await window.roamAlphaAPI.file.upload({ file: new File([bytes], s.name), toast: { hide: true } });
+        out.push(md.match(/https:\/\/firebasestorage[^\s)}]+/)[0]);
+      }
+      return out;
+    }, samples);
+    demo.urls = { ...demo.urls, ...Object.fromEntries(looked.map((u, i) => [`look${i}`, u])) };
+    // only the samples: Files is opened again, so it lists them
+    await evalIn(() => document.querySelector('.rm-left-sidebar__daily-notes')?.click());
+    await sleep(800);
+    await evalIn(() => document.querySelector('.rm-left-sidebar__files').click());
+    await waitFor('the thumbnails again', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length > 0, VIEW), 15000);
+    await waitFor('the samples as tiles', () => evalIn(([v, names]) => names.every((n) => [...document.querySelectorAll(`${v} .rfm-tile-name`)].some((t) => t.textContent === n)), [VIEW, pick]), 30000);
+    await waitFor('a picture or lines on every sample', () => evalIn(([v, names]) => [...document.querySelectorAll(`${v} .rfm-tile`)].filter((t) => names.includes(t.querySelector('.rfm-tile-name')?.textContent)).every((t) => t.querySelector('.rfm-text') || [...t.querySelectorAll('.rfm-tile-pic img')].some((i) => i.complete && i.naturalWidth > 0)), [VIEW, pick]), 60000);
+    await parkMouse();
+    await snap('looks', await boxOf(`${VIEW} .rm-pages-toolbar, ${VIEW} .rfm-tile`, 12));
+    await evalIn(async (urls) => { for (const url of urls) await window.roamAlphaAPI.file.delete({ url }).catch(() => {}); }, looked);
+    await evalIn(() => document.querySelector('.rm-left-sidebar__daily-notes')?.click());
+    await sleep(800);
+    await evalIn(() => document.querySelector('.rm-left-sidebar__files').click());
+    await waitFor('the demo files again', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length > 0, VIEW), 15000);
+  }
   await roam.page.click(`${VIEW} .rfm-grid-button`);
   await waitFor('the list again', async () => mine(await rows()).length === demo.names.length, 10000);
 
