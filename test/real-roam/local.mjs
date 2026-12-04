@@ -94,6 +94,8 @@ try {
   await sleep(2000); await closeBanner();
   check('a new local graph opens by its address', await evalIn(() => window.roamAlphaAPI.graph.type === 'offline'));
   await loadDevExtension();
+  // for the record: whether Roam's file.list answers in a local graph
+  log('file.list in a local graph:', await evalIn(async () => { try { const l = await window.roamAlphaAPI.file.list?.(); return Array.isArray(l) ? `${l.length} files${l[0] ? `, first ${l[0].url.split(':')[0]}: ${Object.keys(l[0]).join(' ')}` : ''}` : String(l); } catch (e) { return 'threw ' + String(e?.message ?? e).slice(0, 120); } }));
   check('loads through Roam Depot developer mode in a local graph', await extensionLoaded());
 
   // ---- three files on a test page ----

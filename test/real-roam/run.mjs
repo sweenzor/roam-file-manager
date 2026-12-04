@@ -33,7 +33,8 @@ const OUT = path.resolve(process.env.OUT || 'real-roam-out');
 const TEST_PAGE = 'File Manager CI test';
 const RUN = Date.now().toString(36);
 const NAMES = { kept: `fm-ci-kept-${RUN}.png`, dropped: `fm-ci-dropped-${RUN}.png`, doc: `fm-ci-doc-${RUN}.txt`, used: `fm-ci-used-${RUN}.png`,
-  drawn: `fm-ci-drawn-${RUN}.png`, sized: `fm-ci-sized-${RUN}.png`, paper: `fm-ci-paper-${RUN}.pdf`, extra1: `fm-ci-extra1-${RUN}.png`, extra2: `fm-ci-extra2-${RUN}.png` };
+  drawn: `fm-ci-drawn-${RUN}.png`, sized: `fm-ci-sized-${RUN}.png`, paper: `fm-ci-paper-${RUN}.pdf`, extra1: `fm-ci-extra1-${RUN}.png`, extra2: `fm-ci-extra2-${RUN}.png`,
+  orphan: `fm-ci-orphan-${RUN}.png` };
 
 fs.mkdirSync(OUT, { recursive: true });
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'real-roam-'));
@@ -145,6 +146,8 @@ try {
       paper: new File([pdf(names.paper.replace(/\.pdf$/, ''))], names.paper, { type: 'application/pdf' }),
       extra1: new File([await png(330)], names.extra1, { type: 'image/png' }),
       extra2: new File([await png(170)], names.extra2, { type: 'image/png' }),
+      // uploaded and never written into a block: only Roam's file.list knows it
+      orphan: new File([await png(90)], names.orphan, { type: 'image/png' }),
     };
     const out = { pageUid, md: {}, urls: {}, blocks: {} };
     let order = 0;
@@ -152,6 +155,7 @@ try {
       const md = await api.file.upload({ file, toast: { hide: true } });
       out.md[k] = md.slice(0, 40);
       out.urls[k] = md.match(/https:\/\/firebasestorage[^\s)}]+/)[0];
+      if (k === 'orphan') continue;
       const uid = api.util.generateUID();
       await api.data.block.create({ location: { 'parent-uid': pageUid, order: order++ }, block: { uid, string: md } });
       out.blocks[k] = uid;
@@ -299,6 +303,7 @@ try {
   let list = await rows();
   check('Unused filter lists the files no block uses any more', list.some((r) => r.name === NAMES.dropped) && list.some((r) => r.name === NAMES.doc) && !list.some((r) => r.name === NAMES.kept), list.map((r) => r.name).filter((n) => n?.includes(RUN)).join(', '));
   check('a PDF that a PDF page still draws from is not listed as unused', !list.some((r) => r.name === NAMES.paper));
+  check('a file uploaded but never in a block is listed as unused (Roam\'s file.list)', list.some((r) => r.name === NAMES.orphan && r.mentions === '0' && r.size), JSON.stringify(list.find((r) => r.name === NAMES.orphan) ?? null));
   check('an unused file shows 0 mentions and no page', (await rowOf(NAMES.dropped))?.mentions === '0' && !(await rowOf(NAMES.dropped))?.page);
   check('the deleted blocks did not delete the files', (await Promise.all(['dropped', 'doc', 'drawn', 'sized', 'paper'].map((k) => stored(urls[k])))).every((s) => s === 200));
   await shot('unused');
@@ -384,7 +389,7 @@ try {
   await closePopover();
   await search('fm-ci-');
   await waitFor('the list', async () => !!(await rowOf(NAMES.drawn)), 20000);
-  const last = ['drawn', 'paper', 'extra1', 'extra2'];
+  const last = ['drawn', 'paper', 'extra1', 'extra2', 'orphan'];
   for (const k of last) if (await rowOf(NAMES[k])) await tick(NAMES[k]);
   await openDialog();
   await evalIn(() => document.querySelector('.confirmation-content-dialog .confirm-button').click());

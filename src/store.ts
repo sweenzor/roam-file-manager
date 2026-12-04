@@ -4,7 +4,7 @@
 //    held its link stays as a `gone` entry, so the dead links don't bring it back into the list.
 //    A video's still (its first frame, as a small JPEG) is kept there too, under `still|<key>`.
 //  - seen: every file of this graph the extension has found in a block, with when it last saw it in
-//    use. Roam can't list a graph's stored files, so this is how a file that no block uses any more
+//    use. Where Roam has no `roamAlphaAPI.file.list`, this is how a file that no block uses any more
 //    is found: it was seen before and isn't in any block now.
 /** gone: the file was deleted from here while blocks still held its link, so it is no longer listed. */
 export interface Meta { size: number; created: number; fileName: string | null; type: string | null; gone?: true }
@@ -86,6 +86,23 @@ export async function forget(graph: string, keys: string[]) {
 
 /** Firebase Storage metadata for a download URL. The JSON endpoint is the URL without ?alt=media.
  *  'gone' when storage no longer has the file (it answers 403 for a deleted file, or 404). */
+/** A file the graph stores, as `roamAlphaAPI.file.list()` gives it: every upload of the graph, also
+ *  the ones no block holds any more. */
+export interface Stored { url: string; meta: Meta }
+/** The graph's stored files, or null where Roam has no `file.list` or it fails (then only files seen in blocks are known). */
+export async function listStored(): Promise<Stored[] | null> {
+  const list = (window as any).roamAlphaAPI?.file?.list;
+  if (typeof list !== 'function') return null;
+  try {
+    const all = await list();
+    if (!Array.isArray(all)) return null;
+    return all.filter((f) => typeof f?.url === 'string').map((f) => ({
+      url: f.url,
+      meta: { size: +f.size || 0, created: +f.uploadTime || 0, fileName: typeof f.filename === 'string' && f.filename ? f.filename : null, type: typeof f.mimetype === 'string' ? f.mimetype : null },
+    }));
+  } catch { return null; }
+}
+
 export async function fetchMeta(url: string, signal?: AbortSignal): Promise<Meta | 'gone' | null> {
   const r = await fetch(url.replace(/[?#].*$/, ''), { signal });
   if (r.status === 403 || r.status === 404) return 'gone';
