@@ -239,7 +239,7 @@ async function main() {
   await rec.click(`${VIEW} .bp3-icon-trash`);
   await waitFor('the confirmation', () => evalIn((d) => !!document.querySelector(d), DIALOG), 5000);
   await waitFor('the pictures in the confirmation', () => picturesLoaded(DIALOG), 15000).catch(() => {});
-  await rec.hold(1600);
+  await rec.hold(2200);
   await rec.click(`${DIALOG} .cancel-button`);
   await waitFor('the confirmation to close', () => evalIn((d) => !document.querySelector(d), DIALOG), 5000);
   rec.pause();
@@ -259,7 +259,7 @@ async function main() {
   await rec.click(`${VIEW} .bp3-icon-trash`);
   await waitFor('the confirmation', () => evalIn((d) => !!document.querySelector(d), DIALOG), 5000);
   await waitFor('the pictures in the confirmation', () => picturesLoaded(DIALOG), 15000).catch(() => {});
-  await rec.hold(2300);
+  await rec.hold(3000);
   await rec.click(`${DIALOG} .cancel-button`);
   await waitFor('the confirmation to close', () => evalIn((d) => !document.querySelector(d), DIALOG), 5000);
   rec.pause();
@@ -274,12 +274,12 @@ async function main() {
   await waitFor('the tiles', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length, VIEW).then((n) => n >= demo.names.length), 10000);
   await waitFor('the pictures in the tiles', () => picturesLoaded(VIEW), 15000).catch(() => {});
   await rec.moveTo(WIDTH - 40, HEIGHT - 120, 400);
-  await rec.hold(2200);
+  await rec.hold(3000);
   rec.pause();
   await rec.caption('');
   await roam.page.click(`${VIEW} .rfm-grid-button`).catch(() => {});
 
-  const size = rec.finish(path.join(OUT, 'file-manager.gif'), { speed: 1.15 });
+  const size = rec.finish(path.join(OUT, 'file-manager.gif'), { speed: 1.45 });
   log('gif', (size / 1e6).toFixed(1), 'MB');
 
   const stored = await evalIn((urls) => Promise.all(urls.map((u) => fetch(u.replace(/\?.*$/, '')).then((r) => r.status, () => 0))), Object.values(demo.urls));
