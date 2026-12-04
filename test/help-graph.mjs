@@ -168,6 +168,19 @@ await page.waitForTimeout(500);
 const multi = await page.evaluate(() => { const r = document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)'); return { mentions: +r.querySelector('.rfm-col-mentions').textContent, pages: r.querySelector('.title-children-text')?.textContent ?? '' }; });
 check('a file in several blocks counts its mentions and names its pages', multi.mentions > 1 && multi.pages.length > 0, `${multi.mentions} mentions on ${multi.pages}`);
 check('the columns are Type, Size, Mentions and Added', await page.evaluate(() => [...document.querySelectorAll('.rfm-view .rm-pages-row-header .rm-pages-col')].map((c) => c.textContent).join(' ') === 'TYPE SIZE MENTIONS ADDED'));
+// a sorted header is bold and wider: its arrows stay beside its name, also in the narrow list (sidebar open)
+await page.setViewportSize({ width: 1100, height: 800 });
+await page.waitForTimeout(500);
+const oneLine = [];
+for (const c of ['kind', 'size', 'mentions', 'added']) {
+  await page.click(`.rfm-view [data-col="${c}"] > span`);
+  await page.waitForTimeout(300);
+  oneLine.push(await page.evaluate((c) => { const e = document.querySelector(`.rfm-view .rm-pages-row-header [data-col="${c}"]`); return Math.abs(e.querySelector('.sorting-button-group').getBoundingClientRect().top - e.querySelector('span').getBoundingClientRect().top) <= 4 ? '' : c; }, c));
+}
+check('in the narrow list a sorted header keeps its arrows on its line', (await page.evaluate(() => document.querySelector('.rfm-view').classList.contains('rfm-narrow'))) && oneLine.join('') === '', oneLine.filter(Boolean).join(', '));
+await page.click('.rfm-view [data-col="mentions"] .sort-button.desc');
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.waitForTimeout(500);
 // each column can be hidden, as in All Pages
 await page.click('.rfm-view .bp3-icon-eye-open');
 for (const name of ['Type', 'Size', 'Mentions', 'Added']) {
