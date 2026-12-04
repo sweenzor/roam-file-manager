@@ -178,6 +178,8 @@ async function snap(name, clip, settle = 500) {
 }
 
 let demo = null;
+/** The samples uploaded for the looks picture, deleted right after it (and by the clean-up, if the run stops in between). */
+let lookUrls = [];
 async function main() {
   serve(DIST);
   await start();
@@ -302,7 +304,7 @@ async function main() {
       }
       return out;
     }, samples);
-    demo.urls = { ...demo.urls, ...Object.fromEntries(looked.map((u, i) => [`look${i}`, u])) };
+    lookUrls = looked; // the clean-up at the end deletes any left
     // only the samples: Files is opened again, so it lists them
     await evalIn(() => document.querySelector('.rm-left-sidebar__daily-notes')?.click());
     await sleep(800);
@@ -420,7 +422,7 @@ try {
       }
       await api.ui.rightSidebar.close();
       return left;
-    }, [Object.values(demo?.urls ?? {}), demo?.pages ?? []]);
+    }, [[...Object.values(demo?.urls ?? {}), ...lookUrls], demo?.pages ?? []]);
     if (leftOver.length) log('cleanup could not delete', leftOver.join('; '));
     await removeLeftovers();
     await sleep(1500);
