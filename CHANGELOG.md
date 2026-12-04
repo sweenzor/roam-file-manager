@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
+
 ## 0.1.0
 
 - Files in the left sidebar: every file uploaded to the graph, with type, size, mentions and date added.
