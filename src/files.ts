@@ -29,7 +29,11 @@ export interface FileEntry {
   uses: Use[];          // newest first
 }
 
-const URL_RE = /https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/\s]+\/o\/[^\s)}\]"'<>`]+|local-asset:\/\/[^/\s)}\]"'<>`]+\/[^\s)}\]"'<>`]+/g;
+// A stored name keeps the uploaded file's own name, spaces as %20 but parentheses as they are
+// ("<id>. Client Package (1).pdf"), so a pair of parentheses belongs to the address; a ")" without
+// its "(" ends it, as in ![](url).
+const PART = "(?:\\([^\\s()}\\]\"'<>`]*\\)|[^\\s)}\\]\"'<>`])+";
+const URL_RE = new RegExp(`https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, 'g');
 
 /** What a block holds when it has an upload in it: the part of the address every upload of that kind has. */
 export const NEEDLES = { hosted: 'firebasestorage.googleapis.com', local: 'local-asset://' } as const;
@@ -87,7 +91,9 @@ export function extOf(key: string): string {
   let base = key.slice(key.lastIndexOf('/') + 1);
   if (isEncrypted(base)) base = base.slice(0, -4);
   const dot = base.lastIndexOf('.');
-  return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  // "<id>.2 (1" or "<id>.17.2022 Overview" has no extension: only letters and digits, up to 8, count as one
+  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : '';
 }
 
 const KINDS: Record<string, Kind> = {};

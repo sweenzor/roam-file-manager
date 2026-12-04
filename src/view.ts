@@ -442,7 +442,7 @@ export class FilesView {
         h('a', { class: 'rm-pages-title-text', onClick: () => this.actions.openFile(r) }, h('strong', {}, r.name)),
         // where All Pages shows the start of a page in grey, the page (or pages) the file is on
         n > 0 && h('span', { class: 'title-children-text' }, pagesOf(r).join(', '))),
-      h('div', { class: 'rm-pages-col bp3-text-small rfm-col-type' }, r.ext.toUpperCase()),
+      h('div', { class: 'rm-pages-col bp3-text-small bp3-text-overflow-ellipsis rfm-col-type' }, r.ext.toUpperCase()),
       h('div', { class: 'rm-pages-col bp3-text-small rfm-col-size' }, formatSize(r.size)),
       h('div', { class: 'rm-pages-col rfm-col-mentions' },
         h('div', { class: `rm-clickable-pill${pillLevel(n)}`, onClick: () => { if (n) this.actions.openMentions(r); } }, String(n))),
