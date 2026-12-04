@@ -1,7 +1,7 @@
 // Records the demo GIF of File Manager in Roam's real desktop app (the Linux build, under Xvfb), signed
 // in to the hosted test graph with the build loaded through Roam Depot's developer mode.
 //
-//   DISPLAY=:99 ROAM_EMAIL=… ROAM_PASSWORD=… OUT=demo node test/real-roam/demo-gif.mjs
+//   DISPLAY=:99 ROAM_EMAIL=… ROAM_PASSWORD=… OUT=docs/images node test/real-roam/demo-gif.mjs
 //
 // The same made-up kitchen renovation as screenshots.mjs: it uploads the files, records, and deletes
 // the files and pages again. Nothing is deleted through the extension: both confirmations are cancelled.
@@ -20,7 +20,7 @@ const EMAIL = process.env.ROAM_EMAIL, PASSWORD = process.env.ROAM_PASSWORD;
 delete process.env.ROAM_EMAIL; delete process.env.ROAM_PASSWORD;
 const GRAPH = process.env.ROAM_GRAPH || 'vault-spike-hosted';
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const OUT = path.resolve(process.env.OUT || 'demo');
+const OUT = path.resolve(process.env.OUT || 'docs/images');
 const WIDTH = 1280, HEIGHT = 800;
 const VIEW = '.rfm-view', ROW = `${VIEW} .rm-pages-row:not(.rm-pages-row-header)`, DIALOG = '.confirmation-content-dialog';
 
@@ -279,7 +279,7 @@ async function main() {
   await rec.caption('');
   await roam.page.click(`${VIEW} .rfm-grid-button`).catch(() => {});
 
-  const size = rec.finish(path.join(OUT, 'file-manager.gif'), { speed: 1.45 });
+  const size = rec.finish(path.join(OUT, 'demo.gif'), { speed: 1.45 });
   log('gif', (size / 1e6).toFixed(1), 'MB');
 
   const stored = await evalIn((urls) => Promise.all(urls.map((u) => fetch(u.replace(/\?.*$/, '')).then((r) => r.status, () => 0))), Object.values(demo.urls));
