@@ -174,31 +174,30 @@ async function main() {
 
   // 1. Files, from the left sidebar
   await rec.caption('File Manager: every file uploaded to your graph');
-  await rec.hold(900);
+  await rec.hold(600);
   await rec.click('.rm-left-sidebar__files');
   await waitFor('the list', async () => mine(await rows()).length === demo.names.length, 15000);
   await waitFor('the pictures in the list', () => picturesLoaded(VIEW), 15000).catch(() => {});
-  await rec.hold(1400);
+  await rec.hold(1000);
 
   // 2. Hovering a picture shows it larger
   let at = await inRow('tile-samples.jpg', '.rfm-thumb');
-  await rec.moveTo(at.x, at.y, 600);
+  await rec.moveTo(at.x, at.y, 450);
   await waitFor('the larger picture', () => evalIn(() => { const i = document.querySelector('.rfm-preview img'); return !!i && i.complete && i.naturalWidth > 0; }), 15000);
-  await rec.hold(1500);
+  await rec.hold(1200);
 
   // 3. Sort by size, then by mentions
   await rec.caption('Sort by size, mentions, type or date');
-  await rec.moveTo(WIDTH * 0.6, 150, 400);
   await rec.click(`${VIEW} .rm-pages-row-header [data-col="size"] .sort-button.desc`);
-  await rec.hold(1500);
+  await rec.hold(1100);
   await rec.click(`${VIEW} .rm-pages-row-header [data-col="mentions"] .sort-button.desc`);
-  await rec.hold(1500);
+  await rec.hold(1100);
 
   // 4. Search
   await rec.caption('Search by file or page name');
   await rec.click(`${VIEW} .search-input`);
-  await rec.type('paint');
-  await rec.hold(1600);
+  await rec.type('paint', 90);
+  await rec.hold(1300);
   await roam.page.fill(`${VIEW} .search-input`, '');
   await rec.hold(300);
 
@@ -208,11 +207,15 @@ async function main() {
   await rec.clickAt(at.x, at.y);
   await waitFor('the blocks in the right sidebar', () => evalIn((uids) => { const w = window.roamAlphaAPI.ui.rightSidebar.getWindows().map((x) => x['block-uid']); return uids.every((u) => w.includes(u)); }, demo.blocks[PLAN]), 10000);
   await waitFor('the pictures in the sidebar', () => evalIn(() => [...document.querySelectorAll('#right-sidebar img')].every((i) => i.complete && i.naturalWidth > 0)), 15000).catch(() => {});
-  await rec.hold(2200);
+  await rec.hold(1800);
   rec.pause();
   await evalIn(async (uids) => { const s = window.roamAlphaAPI.ui.rightSidebar; for (const uid of uids) await s.removeWindow({ window: { type: 'block', 'block-uid': uid } }); await s.close(); }, demo.blocks[PLAN]);
   await roam.page.click(`${VIEW} .rm-pages-row-header [data-col="added"] .sort-button.desc`).catch(() => {});
+  await evalIn(() => window.roamAlphaAPI.ui.leftSidebar.close());
   await sleep(1200);
+  // the open sidebar can leave the window scrolled sideways
+  await evalIn(() => { for (const e of [document.scrollingElement, ...document.querySelectorAll('.roam-app, .roam-main, .roam-body, #app, body')]) if (e && e.scrollLeft) e.scrollLeft = 0; });
+  await sleep(300);
   await rec.resume();
 
   // 6. Unused files, and their delete confirmation (cancelled)
@@ -227,16 +230,16 @@ async function main() {
   });
   await rec.clickAt(unusedSwitch.x, unusedSwitch.y);
   await waitFor('only the unused files', async () => { const list = await rows(); return list.length > 0 && list.every((r) => r.mentions === '0'); }, 10000);
-  await rec.hold(900);
+  await rec.hold(800);
   await roam.page.keyboard.press('Escape');
   await evalIn(() => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
-  await rec.hold(500);
+  await rec.hold(300);
   await rec.caption('Delete, after you confirm');
   for (const name of UNUSED) { const p = await inRow(name, '.bp3-control-indicator'); if (p) await rec.clickAt(p.x, p.y); }
   await rec.click(`${VIEW} .bp3-icon-trash`);
   await waitFor('the confirmation', () => evalIn((d) => !!document.querySelector(d), DIALOG), 5000);
   await waitFor('the pictures in the confirmation', () => picturesLoaded(DIALOG), 15000).catch(() => {});
-  await rec.hold(2200);
+  await rec.hold(1600);
   await rec.click(`${DIALOG} .cancel-button`);
   await waitFor('the confirmation to close', () => evalIn((d) => !document.querySelector(d), DIALOG), 5000);
   rec.pause();
@@ -256,7 +259,7 @@ async function main() {
   await rec.click(`${VIEW} .bp3-icon-trash`);
   await waitFor('the confirmation', () => evalIn((d) => !!document.querySelector(d), DIALOG), 5000);
   await waitFor('the pictures in the confirmation', () => picturesLoaded(DIALOG), 15000).catch(() => {});
-  await rec.hold(2600);
+  await rec.hold(2300);
   await rec.click(`${DIALOG} .cancel-button`);
   await waitFor('the confirmation to close', () => evalIn((d) => !document.querySelector(d), DIALOG), 5000);
   rec.pause();
@@ -270,13 +273,13 @@ async function main() {
   await rec.click(`${VIEW} .rfm-grid-button`);
   await waitFor('the tiles', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length, VIEW).then((n) => n >= demo.names.length), 10000);
   await waitFor('the pictures in the tiles', () => picturesLoaded(VIEW), 15000).catch(() => {});
-  await rec.moveTo(WIDTH - 40, HEIGHT - 120, 500);
-  await rec.hold(2600);
+  await rec.moveTo(WIDTH - 40, HEIGHT - 120, 400);
+  await rec.hold(2200);
   rec.pause();
   await rec.caption('');
   await roam.page.click(`${VIEW} .rfm-grid-button`).catch(() => {});
 
-  const size = rec.finish(path.join(OUT, 'file-manager.gif'));
+  const size = rec.finish(path.join(OUT, 'file-manager.gif'), { speed: 1.15 });
   log('gif', (size / 1e6).toFixed(1), 'MB');
 
   const stored = await evalIn((urls) => Promise.all(urls.map((u) => fetch(u.replace(/\?.*$/, '')).then((r) => r.status, () => 0))), Object.values(demo.urls));

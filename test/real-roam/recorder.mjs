@@ -83,18 +83,19 @@ export class Recorder {
 
   /** Moves the pointer to (x, y) the way a hand does: eased, in about `ms`. */
   async moveTo(x, y, ms = 450) {
-    const steps = Math.max(6, Math.round(ms / 22));
-    const [x0, y0] = [this.x, this.y];
-    for (let i = 1; i <= steps; i++) {
-      const k = i / steps, e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    // timed by the clock, not by steps: each move is a round trip to Roam, and some take long
+    const [x0, y0] = [this.x, this.y], t0 = Date.now();
+    for (;;) {
+      const k = Math.min(1, (Date.now() - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
       await this.page.mouse.move(x0 + (x - x0) * e, y0 + (y - y0) * e);
-      await sleep(ms / steps);
+      if (k >= 1) break;
+      await sleep(16);
     }
     this.x = x; this.y = y;
   }
   async clickAt(x, y, { modifiers = [] } = {}) {
     await this.moveTo(x, y);
-    await sleep(120);
+    await sleep(90);
     for (const m of modifiers) await this.page.keyboard.down(m);
     await this.page.mouse.down(); await sleep(70); await this.page.mouse.up();
     for (const m of modifiers) await this.page.keyboard.up(m);
@@ -114,14 +115,14 @@ export class Recorder {
   async type(text, delay = 110) { for (const ch of text) { await this.page.keyboard.type(ch); await sleep(delay); } }
 
   /** Writes the GIF (and an MP4 of the same) from the frames kept, at their real timing. */
-  finish(gif, { fps = 12, width = this.width, colors = 192 } = {}) {
+  finish(gif, { fps = 12, width = this.width, colors = 192, speed = 1 } = {}) {
     this.pause();
     const list = [];
     for (let i = 0; i < this.frames.length; i++) {
       const f = this.frames[i];
       if (f.end) continue;
       const next = this.frames[i + 1];
-      const dur = Math.max(0.04, ((next ? (next.end ?? next.t) : Date.now()) - f.t) / 1000);
+      const dur = Math.max(0.04, ((next ? (next.end ?? next.t) : Date.now()) - f.t) / 1000 / speed);
       list.push(`file '${f.file}'`, `duration ${dur.toFixed(3)}`);
     }
     const last = this.frames.filter((f) => f.file).at(-1);
