@@ -4,7 +4,7 @@
 
 See, sort and clean up the files uploaded to your Roam graph.
 
-![The Files list in Roam: twelve uploaded files with their type, size, mentions and the date they were added](https://raw.githubusercontent.com/sweenzor/roam-file-manager/f654b2cfefbf599cc239a7134f2f9e1cd4dd2f11/docs/images/files.png)
+![File Manager in Roam: the Files list, a picture shown larger, sorting, search, mentions in the right sidebar, unused files, the delete confirmation and the thumbnail view](https://raw.githubusercontent.com/sweenzor/roam-file-manager/609daab60c255b8898cacece155fd87a3340a325/docs/images/demo.gif)
 
 </div>
 
@@ -19,6 +19,8 @@ Nothing in your graph is changed, and nothing is deleted unless you confirm it.
 
 1. Install **File Manager** from Roam Depot.
 2. Click **Files** in the left sidebar, under **All Pages**.
+
+![The Files list in Roam: twelve uploaded files with their type, size, mentions and the date they were added](https://raw.githubusercontent.com/sweenzor/roam-file-manager/f654b2cfefbf599cc239a7134f2f9e1cd4dd2f11/docs/images/files.png)
 
 The first time the list opens it fetches each file's size, upload date and name from Roam's file
 storage. On a graph with many files that takes a few seconds (about 75 files a second). A progress bar
