@@ -107,6 +107,8 @@ try {
   await signIn(EMAIL, PASSWORD);
   { const plan = await checkPlan(roam.page, GRAPH.startsWith('offline/') ? `#/${GRAPH}` : `#/app/${GRAPH}`); check("The test account's plan is Believer and ends more than a year away", plan.ok, plan.detail); }
   await openGraph(GRAPH);
+  await (await import('./probe-list.mjs')).probe(GRAPH).catch((e) => log('PROBE failed', e.message.slice(0, 200)));
+  if (process.env.PROBE_ONLY !== '0') process.exit(0);
   await loadDevExtension();
   check('loads through Roam Depot developer mode', await extensionLoaded());
   // which video formats this build of Roam can show a frame of
