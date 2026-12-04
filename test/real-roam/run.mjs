@@ -34,7 +34,9 @@ const TEST_PAGE = 'File Manager CI test';
 const RUN = Date.now().toString(36);
 const NAMES = { kept: `fm-ci-kept-${RUN}.png`, dropped: `fm-ci-dropped-${RUN}.png`, doc: `fm-ci-doc-${RUN}.txt`, used: `fm-ci-used-${RUN}.png`,
   drawn: `fm-ci-drawn-${RUN}.png`, sized: `fm-ci-sized-${RUN}.png`, paper: `fm-ci-paper-${RUN}.pdf`, extra1: `fm-ci-extra1-${RUN}.png`, extra2: `fm-ci-extra2-${RUN}.png`,
-  orphan: `fm-ci-orphan-${RUN}.png` };
+  orphan: `fm-ci-orphan-${RUN}.png`,
+  // periods, spaces and parentheses in a name, as people's own file names have them
+  odd: `fm-ci-odd-${RUN}. Two Pager- Sample Pack (1).pdf` };
 
 fs.mkdirSync(OUT, { recursive: true });
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'real-roam-'));
@@ -167,6 +169,18 @@ try {
     await api.data.page.create({ page: { title: `${title} 2`, uid: out.page2Uid } });
     out.blocks.kept2 = api.util.generateUID();
     await api.data.block.create({ location: { 'parent-uid': out.page2Uid, order: 0 }, block: { uid: out.blocks.kept2, string: `Second use ${out.md.kept.startsWith('![') ? `![](${out.urls.kept})` : out.urls.kept}` } });
+    // A name with periods, spaces and parentheses. Roam stores it as <id>.pdf and keeps the name in
+    // file.list. (Roam used to store "<id>.<the rest of the name after its first period>", parentheses
+    // in the address; Firebase Storage refuses such a file written straight to it, 403, so the unit
+    // tests cover that address.)
+    const pdfBlock = async (k, url) => {
+      const uid = api.util.generateUID();
+      await api.data.block.create({ location: { 'parent-uid': pageUid, order: order++ }, block: { uid, string: `{{[[pdf]]: ${url}}}` } });
+      out.blocks[k] = uid; out.urls[k] = url;
+    };
+    const odd = await api.file.upload({ file: new File([pdf('odd name')], names.odd, { type: 'application/pdf' }), toast: { hide: true } });
+    out.md.odd = odd.replace(/.*\/o\//, '').replace(/\?.*/, '');
+    await pdfBlock('odd', odd.match(/https:\/\/\S+/)[0].replace(/\}\}$/, ''));
     return out;
   }, [TEST_PAGE, NAMES]);
   urls = made.urls; pageUid = made.pageUid; pageUids.push(made.pageUid, made.page2Uid);
@@ -198,6 +212,35 @@ try {
   const counted = await evalIn((v) => document.querySelector(`${v} .rfm-count`)?.textContent ?? '', VIEW);
   check('the toolbar counts the files: shown / all while searching', /^1 \/ [\d,]+ Files$/.test(counted) && +counted.split(' / ')[1].replace(/\D/g, '') >= 4, counted);
   await search('fm-ci-');
+  // ---- names with periods, spaces and parentheses ----
+  {
+    const odd = (list) => list.filter((r) => r.name === NAMES.odd);
+    const oneLine = () => evalIn((v) => [...document.querySelectorAll(`${v} .rm-pages-row:not(.rm-pages-row-header)`)].every((r) => { const c = r.querySelector('.rfm-col-type'); return !c || (c.scrollHeight <= c.clientHeight + 1 && c.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1); }), VIEW);
+    await search('fm-ci-o');
+    await waitFor('the files with odd names', async () => odd(await rows()).length > 0, 20000).catch(() => {});
+    const list = odd(await rows());
+    log('odd names', JSON.stringify(list.map((r) => [r.name, r.type, r.mentions])));
+    check('a name with periods, spaces and parentheses is one file, of type PDF, with its one mention', list.length === 1 && list.every((r) => r.type === 'PDF' && r.mentions === '1' && r.size), JSON.stringify(list.map((r) => [r.name, r.type, r.mentions, r.size])));
+    check('every TYPE cell stays on one line in its row', await oneLine());
+    await shot('odd-names');
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the tiles', () => evalIn(() => document.querySelectorAll('.rfm-view .rfm-tile').length > 0), 5000);
+    const tiles = await evalIn((name) => [...document.querySelectorAll('.rfm-view .rfm-tile')].filter((t) => t.querySelector('.rfm-tile-name')?.textContent === name).map((t) => t.querySelector('.rfm-tile-meta .rfm-col-type')?.textContent), NAMES.odd);
+    check('the tiles show them as PDF', tiles.length === list.length && tiles.every((t) => t === 'PDF'), tiles.join(', '));
+    await shot('odd-names-tiles');
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the list again', () => evalIn(() => !!document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')), 5000);
+    for (const r of list) await tick(r.name);
+    await roam.page.click(`${VIEW} .bp3-icon-trash`);
+    await waitFor('the confirmation', () => evalIn(() => !!document.querySelector('.confirmation-content-dialog')), 5000);
+    const items = await evalIn(() => [...document.querySelectorAll('.confirmation-content-dialog .rfm-delete-item .delete-all-dialog-secondary-text')].map((e) => e.textContent));
+    check('the delete confirmation shows them as PDF', items.length === list.length && items.every((t) => /^PDF, /.test(t)), items.join('; '));
+    await shot('odd-names-delete');
+    await evalIn(() => document.querySelector('.confirmation-content-dialog .cancel-button').click());
+    await sleep(500);
+    for (const r of list) await tick(r.name);
+    await search('fm-ci-');
+  }
   check('shows type and size', kept?.type === 'PNG' && /\d+ B|KB/.test(kept?.size ?? '') && doc?.type === 'TXT' && doc?.size === '1.0 KB', `${kept?.type} ${kept?.size}; ${doc?.type} ${doc?.size}`);
   check('shows the page and one mention', dropped?.page === TEST_PAGE && dropped?.mentions === '1', `${dropped?.page}, ${dropped?.mentions}`);
   check('a file on two pages names both and counts two mentions', kept?.mentions === '2' && kept?.page.includes(`${TEST_PAGE} 2`) && kept?.page.replace(`${TEST_PAGE} 2`, '').includes(TEST_PAGE), `${kept?.page}, ${kept?.mentions}`);

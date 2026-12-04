@@ -481,6 +481,40 @@ check('after unload nothing opens the extension\'s database again', await page.e
 
 }
 
+// File names with periods, spaces and parentheses, made up, in blocks written in this browser only
+// (the help graph keeps nothing). Roam used to store an upload as "<id>.<the rest of its name>", so
+// the parentheses are in the address: the file is read whole, its type is the extension, on one line.
+{
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.roamAlphaAPI && document.querySelector('.rm-title-display, .roam-log-container'), null, { timeout: 90000 });
+  await page.waitForTimeout(3000);
+  await page.evaluate(async (code) => {
+    const api = window.roamAlphaAPI;
+    const U = (n) => `https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/imgs%2Fapp%2Fhelp%2F${n}?alt=media&token=00000000-0000-0000-0000-000000000000`;
+    const uid = api.util.generateUID();
+    await api.data.page.create({ page: { title: 'rfm odd names', uid } });
+    const names = ['Xq4Lm8TzPa.%20Two%20Pager-%20Sample%20Pack%20(1).pdf', 'Rt5Yu7IoPk.8.%20ABC%20-%20Wind%20Farm%20Costs%20(2021%20Review).pdf', 'Hj3Kl9MnBv.2%20(1).jpg'];
+    let i = 0; for (const n of names) await api.data.block.create({ location: { 'parent-uid': uid, order: i++ }, block: { string: n.endsWith('.jpg') ? `![](${U(n)})` : `{{[[pdf]]: ${U(n)}}}` } });
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    window.__ext = (await import(url)).default;
+    window.__ext.onload({ extensionAPI: {} });
+    await api.ui.leftSidebar.open();
+  }, code);
+  await page.click('.rm-left-sidebar__files');
+  await page.waitForSelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)', { timeout: 30000 });
+  await page.waitForFunction(() => !document.querySelector('.rfm-view .rfm-loader'), null, { timeout: 120000 }).catch(() => {});
+  await page.fill('.rfm-view .search-input', 'rfm odd names');
+  await page.waitForTimeout(1500);
+  const odd = await page.evaluate(() => [...document.querySelectorAll('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')].map((r) => {
+    const c = r.querySelector('.rfm-col-type');
+    return { name: r.querySelector('.rm-pages-title-text')?.textContent, type: c?.textContent, oneLine: c.scrollHeight <= c.clientHeight + 1 && c.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1 };
+  }));
+  const want = { 'Xq4Lm8TzPa. Two Pager- Sample Pack (1).pdf': 'PDF', 'Rt5Yu7IoPk.8. ABC - Wind Farm Costs (2021 Review).pdf': 'PDF', 'Hj3Kl9MnBv.2 (1).jpg': 'JPG' };
+  check('a name with periods, spaces and parentheses is read whole, its type the extension, on one line',
+    odd.length === 3 && odd.every((r) => want[r.name] === r.type && r.oneLine), JSON.stringify(odd));
+  await page.screenshot({ path: path.join(OUT, 'odd-names.png') });
+}
+
 await browser.close();
 const failed = checks.filter((c) => !c.ok);
 console.log(failed.length ? `${failed.length} of ${checks.length} checks FAILED` : `all ${checks.length} checks passed`);

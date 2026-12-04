@@ -1,5 +1,6 @@
 // src/files.ts
-var URL_RE = /https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/\s]+\/o\/[^\s)}\]"'<>`]+|local-asset:\/\/[^/\s)}\]"'<>`]+\/[^\s)}\]"'<>`]+/g;
+var PART = "(?:\\([^\\s()}\\]\"'<>`]*\\)|[^\\s)}\\]\"'<>`])+";
+var URL_RE = new RegExp(`https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, "g");
 var NEEDLES = { hosted: "firebasestorage.googleapis.com", local: "local-asset://" };
 var LOCAL_SCHEME = "local-asset://";
 var isLocal = (url) => url.startsWith(LOCAL_SCHEME);
@@ -47,7 +48,8 @@ function extOf(key) {
   let base = key.slice(key.lastIndexOf("/") + 1);
   if (isEncrypted(base)) base = base.slice(0, -4);
   const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+  const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : "";
 }
 var KINDS = {};
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic", "heif", "ico", "tif", "tiff"]) KINDS[e] = "image";
@@ -816,7 +818,7 @@ var FilesView = class {
         // where All Pages shows the start of a page in grey, the page (or pages) the file is on
         n > 0 && h("span", { class: "title-children-text" }, pagesOf(r).join(", "))
       ),
-      h("div", { class: "rm-pages-col bp3-text-small rfm-col-type" }, r.ext.toUpperCase()),
+      h("div", { class: "rm-pages-col bp3-text-small bp3-text-overflow-ellipsis rfm-col-type" }, r.ext.toUpperCase()),
       h("div", { class: "rm-pages-col bp3-text-small rfm-col-size" }, formatSize(r.size)),
       h(
         "div",

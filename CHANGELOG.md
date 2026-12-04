@@ -4,6 +4,7 @@
 
 - Unused lists every file the graph stores that no block holds, also files whose block was gone before File Manager was installed (Roam's new `roamAlphaAPI.file.list`). Sizes, dates and names of the graph's files come from the same list, so a first open fetches far less.
 - The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
+- A file whose name has parentheses in it, such as "Report (1).pdf", is read whole: it was cut at the ")", so its type showed the rest of its name, wrapped over the rows below. The type is only ever a short extension, on one line.
 
 ## 0.1.0
 
