@@ -34,7 +34,9 @@ const TEST_PAGE = 'File Manager CI test';
 const RUN = Date.now().toString(36);
 const NAMES = { kept: `fm-ci-kept-${RUN}.png`, dropped: `fm-ci-dropped-${RUN}.png`, doc: `fm-ci-doc-${RUN}.txt`, used: `fm-ci-used-${RUN}.png`,
   drawn: `fm-ci-drawn-${RUN}.png`, sized: `fm-ci-sized-${RUN}.png`, paper: `fm-ci-paper-${RUN}.pdf`, extra1: `fm-ci-extra1-${RUN}.png`, extra2: `fm-ci-extra2-${RUN}.png`,
-  orphan: `fm-ci-orphan-${RUN}.png` };
+  orphan: `fm-ci-orphan-${RUN}.png`,
+  // periods, spaces and parentheses in a name, as people's own file names have them
+  odd: `fm-ci-odd-${RUN}. Two Pager- Sample Pack (1).pdf`, old: `fm-ci-old-${RUN}.8. ABC - Wind Farm Costs (2021 Review).pdf` };
 
 fs.mkdirSync(OUT, { recursive: true });
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'real-roam-'));
@@ -101,7 +103,7 @@ const stored = (url) => evalIn((url) => fetch(url.replace(/\?.*$/, '')).then((r)
 
 // files an aborted earlier run left in storage can be passed in to be removed with this run's
 const STALE = (process.env.CLEANUP_URLS || '').split(/\s+/).filter(Boolean);
-let urls = {}, pageUid = null; const pageUids = [];
+let urls = {}, pageUid = null, storageToken = null; const pageUids = [];
 try {
   serve(DIST);
   await launchRoam();
@@ -167,10 +169,42 @@ try {
     await api.data.page.create({ page: { title: `${title} 2`, uid: out.page2Uid } });
     out.blocks.kept2 = api.util.generateUID();
     await api.data.block.create({ location: { 'parent-uid': out.page2Uid, order: 0 }, block: { uid: out.blocks.kept2, string: `Second use ${out.md.kept.startsWith('![') ? `![](${out.urls.kept})` : out.urls.kept}` } });
+    // A name with periods, spaces and parentheses. Through Roam's upload, and stored the way Roam
+    // used to store uploads, "<id>.<the rest of the name after its first period>", which keeps the
+    // parentheses in the address: written straight to Firebase Storage with the signed-in token.
+    const pdfBlock = async (k, url) => {
+      const uid = api.util.generateUID();
+      await api.data.block.create({ location: { 'parent-uid': pageUid, order: order++ }, block: { uid, string: `{{[[pdf]]: ${url}}}` } });
+      out.blocks[k] = uid; out.urls[k] = url;
+    };
+    const odd = await api.file.upload({ file: new File([pdf('odd name')], names.odd, { type: 'application/pdf' }), toast: { hide: true } });
+    out.md.odd = odd.replace(/.*\/o\//, '').replace(/\?.*/, '');
+    await pdfBlock('odd', odd.match(/https:\/\/\S+/)[0].replace(/\}\}$/, ''));
+    try {
+      const tokens = [];
+      for (const name of (await indexedDB.databases()).map((d) => d.name).filter((n) => /fire/i.test(n || ''))) {
+        const db = await new Promise((res, rej) => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); q.onerror = rej; });
+        for (const st of db.objectStoreNames) {
+          const all = await new Promise((res) => { const q = db.transaction(st).objectStore(st).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => res([]); });
+          for (const v of all) { const t = v?.value?.stsTokenManager?.accessToken; if (t) tokens.push(t); }
+        }
+        db.close();
+      }
+      for (const k of Object.keys(localStorage)) { try { const t = JSON.parse(localStorage.getItem(k))?.stsTokenManager?.accessToken; if (t) tokens.push(t); } catch {} }
+      const bucket = out.urls.kept.match(/\/v0\/b\/([^/]+)\/o\//)[1];
+      const path = `imgs/app/${api.graph.name}/${api.util.generateUID().slice(0, 9)}x.${names.old}`;
+      const r = await fetch(`https://firebasestorage.googleapis.com/v0/b/${bucket}/o?uploadType=media&name=${encodeURIComponent(path)}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/pdf', Authorization: `Firebase ${tokens[0]}` }, body: pdf('old name') });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.downloadTokens) throw new Error(`storage answered ${r.status}, ${tokens.length} tokens`);
+      out.token = tokens[0];
+      await pdfBlock('old', `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media&token=${j.downloadTokens.split(',')[0]}`);
+      out.md.old = encodeURIComponent(path).replace(/.*%2F/, '');
+    } catch (e) { out.oldError = String(e?.message ?? e).slice(0, 120); }
     return out;
   }, [TEST_PAGE, NAMES]);
-  urls = made.urls; pageUid = made.pageUid; pageUids.push(made.pageUid, made.page2Uid);
-  log('uploaded', JSON.stringify(made.md));
+  urls = made.urls; pageUid = made.pageUid; pageUids.push(made.pageUid, made.page2Uid); storageToken = made.token;
+  log('uploaded', JSON.stringify(made.md), made.oldError ?? '');
   check('Roam stored the test files', (await Promise.all(Object.values(urls).map(stored))).every((s) => s === 200));
 
   // ---- they are listed ----
@@ -198,6 +232,37 @@ try {
   const counted = await evalIn((v) => document.querySelector(`${v} .rfm-count`)?.textContent ?? '', VIEW);
   check('the toolbar counts the files: shown / all while searching', /^1 \/ [\d,]+ Files$/.test(counted) && +counted.split(' / ')[1].replace(/\D/g, '') >= 4, counted);
   await search('fm-ci-');
+  // ---- names with periods, spaces and parentheses ----
+  {
+    const odd = (list) => list.filter((r) => /fm-ci-(odd|old)-/.test(r.name ?? '') && r.name.includes(RUN));
+    const oneLine = () => evalIn((v) => [...document.querySelectorAll(`${v} .rm-pages-row:not(.rm-pages-row-header)`)].every((r) => { const c = r.querySelector('.rfm-col-type'); return !c || (c.scrollHeight <= c.clientHeight + 1 && c.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1); }), VIEW);
+    await search('fm-ci-o');
+    await waitFor('the files with odd names', async () => odd(await rows()).length >= (urls.old ? 2 : 1), 20000).catch(() => {});
+    const list = odd(await rows());
+    log('odd names', JSON.stringify(list.map((r) => [r.name, r.type, r.mentions])));
+    check('a name with periods, spaces and parentheses is one file, of type PDF, with its one mention', list.length === (urls.old ? 2 : 1) && list.every((r) => r.type === 'PDF' && r.mentions === '1' && r.size), JSON.stringify(list.map((r) => [r.name, r.type, r.mentions, r.size])));
+    if (urls.old) check('also stored the way Roam used to, "<id>.<rest of the name>", parentheses in the address', list.some((r) => /^\w{10}\.fm-ci-old-/.test(r.name) && r.name.endsWith('(2021 Review).pdf')), list.map((r) => r.name).join(', '));
+    else log('old-style name not stored:', made.oldError);
+    check('every TYPE cell stays on one line in its row', await oneLine());
+    await shot('odd-names');
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the tiles', () => evalIn(() => document.querySelectorAll('.rfm-view .rfm-tile').length > 0), 5000);
+    const tiles = await evalIn((run) => [...document.querySelectorAll('.rfm-view .rfm-tile')].filter((t) => t.textContent.includes(run)).map((t) => t.querySelector('.rfm-tile-meta .rfm-col-type')?.textContent), RUN);
+    check('the tiles show them as PDF', tiles.length === list.length && tiles.every((t) => t === 'PDF'), tiles.join(', '));
+    await shot('odd-names-tiles');
+    await roam.page.click(`${VIEW} .rfm-grid-button`);
+    await waitFor('the list again', () => evalIn(() => !!document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')), 5000);
+    for (const r of list) await tick(r.name);
+    await roam.page.click(`${VIEW} .bp3-icon-trash`);
+    await waitFor('the confirmation', () => evalIn(() => !!document.querySelector('.confirmation-content-dialog')), 5000);
+    const items = await evalIn(() => [...document.querySelectorAll('.confirmation-content-dialog .rfm-delete-item .delete-all-dialog-secondary-text')].map((e) => e.textContent));
+    check('the delete confirmation shows them as PDF', items.length === list.length && items.every((t) => /^PDF, /.test(t)), items.join('; '));
+    await shot('odd-names-delete');
+    await evalIn(() => document.querySelector('.confirmation-content-dialog .cancel-button').click());
+    await sleep(500);
+    for (const r of list) await tick(r.name);
+    await search('fm-ci-');
+  }
   check('shows type and size', kept?.type === 'PNG' && /\d+ B|KB/.test(kept?.size ?? '') && doc?.type === 'TXT' && doc?.size === '1.0 KB', `${kept?.type} ${kept?.size}; ${doc?.type} ${doc?.size}`);
   check('shows the page and one mention', dropped?.page === TEST_PAGE && dropped?.mentions === '1', `${dropped?.page}, ${dropped?.mentions}`);
   check('a file on two pages names both and counts two mentions', kept?.mentions === '2' && kept?.page.includes(`${TEST_PAGE} 2`) && kept?.page.replace(`${TEST_PAGE} 2`, '').includes(TEST_PAGE), `${kept?.page}, ${kept?.mentions}`);
@@ -455,6 +520,9 @@ try {
         return left;
       }, [{ ...urls, ...Object.fromEntries(STALE.map((u, i) => [`stale${i}`, u])) }, pageUids]);
       if (left.length) log('cleanup could not delete', left.join('; '));
+      if (urls.old && storageToken) await evalIn(async ([url, token]) => {
+        if ((await fetch(url.replace(/\?.*$/, ''))).status === 200) await fetch(url.replace(/\?.*$/, ''), { method: 'DELETE', headers: { Authorization: `Firebase ${token}` } });
+      }, [urls.old, storageToken]).catch(() => {});
       await dismissDialogs();
     }
   } catch (e) { log('cleanup failed', e.message.split('\n')[0]); }
