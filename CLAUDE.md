@@ -21,6 +21,7 @@ node test/help-graph.mjs    # built extension in Roam's public help graph, headl
 - Every feature is in the README with a picture. A new feature gets a step in `screenshots.mjs` and a picture in the README.
 - Run the Screenshots workflow on the release branch before the release, so the pictures show the build being released. Its commits get no checks, so the last commit of a release must not be the workflow's.
 - README image links are absolute and pinned to a commit (Roam Depot shows the README).
+- The README opens with `docs/images/demo.gif`, recorded by the Demo GIF workflow (`test/real-roam/demo-gif.mjs`, run by hand like Screenshots; it re-pins the link). Re-record it when a release changes what it shows.
 
 ## Architecture
 
