@@ -68,7 +68,8 @@ switch, **Unused**, lists the files that no block mentions any more: they show *
 ![The filter with Unused switched on: two files with 0 mentions](https://raw.githubusercontent.com/sweenzor/roam-file-manager/f654b2cfefbf599cc239a7134f2f9e1cd4dd2f11/docs/images/unused.png)
 
 When you delete a block that holds an upload, Roam keeps the file in its storage. Those are the files
-**Unused** finds.
+**Unused** finds, from the first time you open Files: Roam lists every file the graph stores, also the
+ones whose block was gone before File Manager was installed.
 
 ## Thumbnails
 
@@ -134,21 +135,23 @@ ones, as in any graph. This needs Roam's desktop app: a browser doesn't have a l
 | --- | --- |
 | **Name** | Roam keeps a local file under the name it stored it as, not the name it was uploaded with, so that's the name listed, as in Roam's **Settings > Attachments**. |
 | **Mentions, sort, search, thumbnails, previews** | As in any graph. |
-| **0 mentions and deleting** | As in any graph: a file File Manager has seen in a block, and that no block holds any more, shows 0 mentions, and a deleted file is removed from your computer. A file that lost its block before File Manager was installed isn't listed: Roam's **Settings > Attachments** shows those. |
+| **0 mentions and deleting** | As in any graph: a file that no block holds shows 0 mentions, and a deleted file is removed from your computer. |
 
 ## Good to know
 
 <details>
 <summary><b>Which unused files it can find</b></summary>
 
-Roam doesn't let an extension list a graph's stored files. File Manager finds files by reading your
-blocks, when Roam starts and every ten minutes after that, and remembers on your device every file it has
-seen there. A file shows 0 mentions when it was seen in a block and no block holds it any more.
+File Manager asks Roam for every file the graph stores (`roamAlphaAPI.file.list`) and reads your blocks,
+when Roam starts and every ten minutes after that. A file the graph stores that no block holds shows 0
+mentions.
 
 A PDF that one of Roam's PDF pages still shows isn't counted as unused, even when no block mentions it.
 
-So a file that lost its block before File Manager was installed doesn't appear, and neither does one
-that was uploaded and removed again within a few minutes.
+In a Roam that can't list a graph's files yet (an older desktop app), File Manager falls back to the files
+it has seen: it remembers on your device every file it has seen in a block, and a file shows 0 mentions
+when no block holds it any more. Then a file that lost its block before File Manager was installed
+doesn't appear.
 </details>
 
 <details>
