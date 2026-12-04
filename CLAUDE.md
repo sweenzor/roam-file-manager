@@ -8,9 +8,11 @@ Roam Research extension: a "Files" view of the graph's uploaded files (sort, sea
 npm install
 npm run typecheck
 npm test                    # node --test on test/*.test.ts
-npm run build               # esbuild src/index.ts -> extension.js (ES module, gitignored)
+npm run build               # esbuild src/index.ts -> extension.js (ES module, committed)
 node test/help-graph.mjs    # built extension in Roam's public help graph, headless Playwright, no sign-in
 ```
+
+`extension.js` is committed next to README.md and CHANGELOG.md, so a Roam Depot developer extension loads by URL: `https://raw.githubusercontent.com/sweenzor/roam-file-manager/main/` (any branch or commit for `main`). The Tests workflow fails when it differs from a fresh build: rebuild and commit it with every change to `src/`. `build.sh` (what Roam Depot runs) is `npm ci` and `npm run build`.
 
 `test/real-roam/run.mjs` drives Roam's Linux desktop app, signed in to a hosted test graph (CI: `.github/workflows/real-roam.yml`, needs `ROAM_EMAIL` / `ROAM_PASSWORD` secrets). It uploads and deletes files, which the help graph can't.
 

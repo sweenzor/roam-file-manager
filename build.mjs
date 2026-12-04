@@ -1,4 +1,5 @@
-// Builds extension.js for Roam Depot (developer mode: load this folder).
+// Builds extension.js at the repository root, next to README.md and CHANGELOG.md. It is committed, so
+// Roam Depot's developer mode can load the repository by URL (see README "Development").
 // The decoder worker (src/worker.ts: libheif for HEIC, UTIF for TIFF) is built first and goes into
 // extension.js as a string, which decode.ts starts as a worker only when a HEIC or TIFF file is drawn.
 import * as esbuild from 'esbuild';
