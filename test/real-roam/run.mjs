@@ -245,6 +245,10 @@ try {
       return { urls: out, heicBlock: uid };
     }, [samples, pageUid]);
     for (const [n, u] of Object.entries(up.urls)) urls[`look ${n}`] = u;
+    // Files lists what the graph stores as it opens: opened again, it has the samples
+    await closeAllFiles();
+    await openAllFiles();
+    await waitFor('the tiles again', () => evalIn(() => document.querySelectorAll('.rfm-view .rfm-tile').length > 0), 15000);
     await search(`look-${RUN}`);
     const looks = () => evalIn(() => Object.fromEntries([...document.querySelectorAll('.rfm-view .rfm-tile')].map((t) => {
       const pic = t.querySelector('.rfm-tile-pic'), img = pic.querySelector('img'), text = pic.querySelector('.rfm-text');
