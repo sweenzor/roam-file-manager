@@ -194,10 +194,14 @@ async function main() {
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 3000, downloadThroughput: -1, uploadThroughput: -1 });
   await openFiles();
-  await waitFor('the progress box', () => evalIn((v) => parseInt(document.querySelector(`${v} .rfm-loader .bp3-progress-meter`)?.style.width ?? '0', 10) >= 25, VIEW), 20000, 100);
-  await parkMouse();
-  await snap('first-open', await downTo(), 0);
-  if (!(await evalIn((v) => !!document.querySelector(`${v} .rfm-loader`), VIEW))) throw new Error('the progress box was gone before its picture was taken');
+  // Since Roam's file.list gives every file's size, date and name at once, the first open has nothing to
+  // fetch and no progress box shows in a Roam that has it: then the picture is not retaken.
+  const boxed = await waitFor('the progress box', () => evalIn((v) => parseInt(document.querySelector(`${v} .rfm-loader .bp3-progress-meter`)?.style.width ?? '0', 10) >= 25, VIEW), 20000, 100).then(() => true, () => false);
+  if (boxed) {
+    await parkMouse();
+    await snap('first-open', await downTo(), 0);
+    if (!(await evalIn((v) => !!document.querySelector(`${v} .rfm-loader`), VIEW))) throw new Error('the progress box was gone before its picture was taken');
+  } else log('note: no progress box on the first open (file.list gave every size), first-open.png not retaken');
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   await cdp.send('Network.disable');
 

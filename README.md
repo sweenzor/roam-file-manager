@@ -104,7 +104,7 @@ Files your browser can't show by itself get a picture too, and hovering shows it
 | **Word, Excel, PowerPoint, OpenDocument, Pages, Numbers, Keynote** | The picture of the first page the app saved in the file, if it saved one; otherwise the first lines of text, or the first rows of the first sheet. |
 | **Text** (txt, md, csv, tsv, json, html, code, ...) | The first lines. JSON is laid out, and a web page shows its words: nothing in it runs. |
 
-![Thumbnails of a HEIC photo, a TIFF, a PDF, Word and Excel files and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/main/docs/images/looks.png)
+![Thumbnails of a HEIC photo, a TIFF, a PDF, Word and Excel files and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/f654b2cfefbf599cc239a7134f2f9e1cd4dd2f11/docs/images/looks.png)
 
 ## Mentions
 
