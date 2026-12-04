@@ -204,7 +204,17 @@ npm run build        # writes extension.js
 node test/help-graph.mjs   # the build in Roam's public help graph, headless (needs Playwright)
 ```
 
-To load a build in Roam: Settings > Roam Depot > enable developer mode, then load this folder.
+`extension.js` is committed, and the Tests workflow fails when it differs from a fresh build, so commit it
+after every change. `./build.sh` is what Roam Depot runs.
+
+To load a build in Roam: Settings > Roam Depot > enable developer mode, then under Developer Extensions
+load this folder, or by URL (the link icon) the build on `main`:
+
+```
+https://raw.githubusercontent.com/sweenzor/roam-file-manager/main/
+```
+
+Any branch or commit works in place of `main`.
 `test/real-roam/run.mjs` runs the build in Roam's desktop app against a hosted test graph; see
 `.github/workflows/real-roam.yml`.
 
