@@ -2,7 +2,7 @@
 import { type FileEntry, type Row } from './files.ts';
 import { scanGraph, keysInUse, pdfKeys } from './scan.ts';
 import { storageKey } from './files.ts';
-import { getMeta, putMeta, getSeen, putSeen, forget, fetchMeta, localMeta, type Meta, type Seen } from './store.ts';
+import { getMeta, putMeta, getSeen, putSeen, forget, fetchMeta, localMeta, listStored, type Meta, type Seen } from './store.ts';
 import { FilesView, defaultState, srcOfRow, type ViewState } from './view.ts';
 import { kindOf, extOf, storedName, isLocal, isOwnKey, isOwnLocalKey } from './files.ts';
 
@@ -40,6 +40,8 @@ function saveState(s: ViewState) {
   try { localStorage.setItem(STATE_KEY, JSON.stringify({ sort: s.sort, desc: s.desc, hidden: [...s.hidden], grid: s.grid })); } catch { /* private mode */ }
 }
 
+const sameMeta = (a: Meta | undefined, b: Meta) => !!a && a.size === b.size && a.created === b.created && a.fileName === b.fileName && a.type === b.type;
+
 export class App {
   private meta = new Map<string, Meta>();
   private view: FilesView | null = null;
@@ -70,9 +72,23 @@ export class App {
     const inPdf = await pdfKeys().catch(() => new Set<string>());
     const seen = await getSeen(graph).catch(() => [] as Seen[]);
     const seenBy = new Map(seen.map((s) => [s.key, s]));
+    // every file the graph stores, with its size, date and name, where Roam can list them: then a file that
+    // lost its block before the extension saw it is found too, and nothing needs fetching one by one
+    const stored = new Map<string, { url: string; meta: Meta }>();
+    for (const s of await listStored() ?? []) { const k = storageKey(s.url); if (k && own(k)) stored.set(k, s); }
     const all0 = [...files.keys(), ...seen.map((s) => s.key)];
     const missing = all0.filter((k) => !this.meta.has(k));
     if (missing.length) for (const [k, v] of await getMeta(missing).catch(() => new Map<string, Meta>())) this.meta.set(k, v);
+    // what the list says is kept, unless the file was deleted from here (a `gone` entry stays)
+    const listed: [string, Meta][] = [];
+    for (const [k, s] of stored) {
+      const prev = this.meta.get(k);
+      if (prev?.gone) continue;
+      // the list leaves a field empty now and then (an upload time of 0): what was known stays
+      const m: Meta = { size: s.meta.size || prev?.size || 0, created: s.meta.created || prev?.created || 0, fileName: s.meta.fileName ?? prev?.fileName ?? null, type: s.meta.type ?? prev?.type ?? null };
+      if (!sameMeta(prev, m)) { this.meta.set(k, m); listed.push([k, m]); }
+    }
+    if (listed.length) await putMeta(listed).catch(() => {});
     // a file deleted from here is gone, even while blocks still hold its dead link
     for (const k of [...files.keys()]) if (this.meta.get(k)?.gone) files.delete(k);
     const updates: Seen[] = [];
@@ -86,6 +102,12 @@ export class App {
       const ext = extOf(s.key);
       return { key: s.key, url: s.url, name: s.name, ext, kind: kindOf(ext), added: s.added, uses: [] };
     });
+    const known = new Set([...files.keys(), ...unused.map((f) => f.key)]);
+    for (const [k, s] of stored) {
+      if (known.has(k) || this.meta.get(k)?.gone) continue;
+      const ext = extOf(k);
+      unused.push({ key: k, url: s.url, name: storedName(k), ext, kind: kindOf(ext), added: s.meta.created, uses: [] });
+    }
     const all = [...files.values(), ...unused];
     const lastUsed = new Map(seen.map((s) => [s.key, s.lastUsed]));
     this.rows = all.map((f) => this.toRow(f, !files.has(f.key) && !inPdf.has(f.key), own(f.key), lastUsed.get(f.key) ?? 0));

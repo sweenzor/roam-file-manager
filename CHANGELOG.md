@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Unused lists every file the graph stores that no block holds, also files whose block was gone before File Manager was installed (Roam's new `roamAlphaAPI.file.list`). Sizes, dates and names of the graph's files come from the same list, so a first open fetches far less.
+- The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
+
 ## 0.1.0
 
 - Files in the left sidebar: every file uploaded to the graph, with type, size, mentions and date added.

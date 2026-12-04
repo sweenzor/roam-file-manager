@@ -63,7 +63,8 @@ export const STYLES = `
 .rfm-view .rfm-scroller .rm-pages-row .rm-pages-col{line-height:22px}
 .rm-all-pages.rfm-narrow .table .rm-pages-row .rfm-col-type{flex-basis:72px}
 .rm-all-pages.rfm-narrow .table .rm-pages-row .rfm-col-size{flex-basis:70px}
-.rm-all-pages.rfm-narrow .table .rm-pages-row .rfm-col-mentions{flex-basis:98px}
+.rm-all-pages.rfm-narrow .table .rm-pages-row .rfm-col-mentions{flex-basis:112px}
+.rfm-view .rm-pages-row-header [data-col]{white-space:nowrap}
 .rm-all-pages.rfm-narrow .table .rm-pages-row .rfm-col-added{flex-basis:146px;white-space:nowrap}
 .rfm-view .rfm-scroller{position:relative;overflow:auto;will-change:transform}
 .rfm-view .rfm-count{align-self:center;margin-left:8px;white-space:nowrap}

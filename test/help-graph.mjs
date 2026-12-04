@@ -83,9 +83,14 @@ const read = await page.evaluate(async () => {
   const all = d.q('[:find ?uid :where [?b :block/string ?s] [(clojure.string/includes? ?s "firebasestorage.googleapis.com")] [?b :block/uid ?uid] [?b :block/page ?p] [?p :block/uid] [?p :node/title]]').length;
   const keys = new Set();
   for (const [s] of d.q('[:find ?s :where [?b :block/string ?s] [(clojure.string/includes? ?s "firebasestorage.googleapis.com")] [?b :block/page ?p] [?p :node/title]]')) for (const m of s.matchAll(/\/o\/([^?#\s)}\]"'<>`]+)/g)) keys.add(m[1]);
-  return { blocks: all, files: keys.size };
+  // and the files the graph stores that no block holds, as Roam's file.list gives them
+  const inBlocks = new Set([...keys].map((k) => decodeURIComponent(k)));
+  const pdf = new Set(d.q('[:find ?u :where [_ :pdf/url ?u]]').map(([u]) => decodeURIComponent((u.match(/\/o\/([^?#]+)/) || [])[1] || '')));
+  const stored = (await window.roamAlphaAPI.file.list()).map((f) => decodeURIComponent(f.url.match(/\/o\/([^?#]+)/)[1])).filter((k) => k.startsWith('imgs/app/help/'));
+  const orphans = stored.filter((k) => !inBlocks.has(k));
+  return { blocks: all, files: keys.size, stored: stored.length, orphans: orphans.length, unused: orphans.filter((k) => !pdf.has(k)).length };
 });
-check('every file a query for all of it finds is listed', read.files === i.total, `${read.files} in ${read.blocks} blocks, ${i.total} listed`);
+check('every file a query for all of it finds is listed, and every stored file no block holds', read.files + read.orphans === i.total && read.orphans > 0, `${read.files} in ${read.blocks} blocks + ${read.orphans} of ${read.stored} stored in none, ${i.total} listed`);
 check('draws only the rows in view', i.dom < 60, `${i.dom} rows in the DOM`);
 check('sorted by date added, newest first', await page.evaluate(() => document.querySelector('[data-col="added"] .sort-button.desc').classList.contains('focused')));
 await page.waitForTimeout(1500);
@@ -115,12 +120,13 @@ check('search narrows the list', i.total > 0 && i.total < 100, `${i.total} match
 check('while a search narrows it the count reads shown / all', (await count()) === `${i.total} / ${ALL} Files`, await count());
 await page.fill('.rfm-view .search-input', '');
 
-// filter: nothing unused in a graph just scanned; trash stays off
+// filter: the stored files that no block holds (nor a PDF page) are unused, found on the first scan; trash stays off
 await page.click('.rfm-view .bp3-icon-filter');
 await page.evaluate(() => [...document.querySelectorAll('.bp3-popover label')].find((e) => e.textContent.trim() === 'Unused').querySelector('input').click());
 await page.waitForTimeout(400);
 i = await info();
-check('Unused filter shows nothing when every file is in use', i.total === 0);
+check('Unused filter lists the stored files no block holds, on the first open', i.total === read.unused && i.total > 0, `${i.total} listed, ${read.unused} expected`);
+check('an unused file shows 0 mentions and its size', await page.evaluate(() => { const r = document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)'); return r.querySelector('.rfm-col-mentions').textContent === '0' && /B$/.test(r.querySelector('.rfm-col-size').textContent); }));
 await page.screenshot({ path: path.join(OUT, '3-filter.png') });
 await page.evaluate(() => [...document.querySelectorAll('.bp3-popover label')].find((e) => e.textContent.trim() === 'Unused').querySelector('input').click());
 await page.mouse.click(700, 700);
@@ -168,6 +174,19 @@ await page.waitForTimeout(500);
 const multi = await page.evaluate(() => { const r = document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)'); return { mentions: +r.querySelector('.rfm-col-mentions').textContent, pages: r.querySelector('.title-children-text')?.textContent ?? '' }; });
 check('a file in several blocks counts its mentions and names its pages', multi.mentions > 1 && multi.pages.length > 0, `${multi.mentions} mentions on ${multi.pages}`);
 check('the columns are Type, Size, Mentions and Added', await page.evaluate(() => [...document.querySelectorAll('.rfm-view .rm-pages-row-header .rm-pages-col')].map((c) => c.textContent).join(' ') === 'TYPE SIZE MENTIONS ADDED'));
+// a sorted header is bold and wider: its arrows stay beside its name, also in the narrow list (sidebar open)
+await page.setViewportSize({ width: 1100, height: 800 });
+await page.waitForTimeout(500);
+const oneLine = [];
+for (const c of ['kind', 'size', 'mentions', 'added']) {
+  await page.click(`.rfm-view [data-col="${c}"] > span`);
+  await page.waitForTimeout(300);
+  oneLine.push(await page.evaluate((c) => { const e = document.querySelector(`.rfm-view .rm-pages-row-header [data-col="${c}"]`); return Math.abs(e.querySelector('.sorting-button-group').getBoundingClientRect().top - e.querySelector('span').getBoundingClientRect().top) <= 4 ? '' : c; }, c));
+}
+check('in the narrow list a sorted header keeps its arrows on its line', (await page.evaluate(() => document.querySelector('.rfm-view').classList.contains('rfm-narrow'))) && oneLine.join('') === '', oneLine.filter(Boolean).join(', '));
+await page.click('.rfm-view [data-col="mentions"] .sort-button.desc');
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.waitForTimeout(500);
 // each column can be hidden, as in All Pages
 await page.click('.rfm-view .bp3-icon-eye-open');
 for (const name of ['Type', 'Size', 'Mentions', 'Added']) {
