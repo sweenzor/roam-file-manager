@@ -61,7 +61,12 @@ function onload() {
   };
   document.addEventListener('click', leave, true);
   document.addEventListener('keydown', leave, true);
-  cleanup.push(() => { document.removeEventListener('click', leave, true); document.removeEventListener('keydown', leave, true); });
+  // Going somewhere through the API (`mainWindow.openBlock`, `openPage`, as other extensions' buttons
+  // do, such as Yesterday & Tomorrow's daily-note arrows) changes the route but leaves the list up
+  // (measured in the help graph, 2026-12-05): close it whenever the route changes under it.
+  const routed = () => { if (app.mounted) api.ui.mainWindow.closeComponent(ID); };
+  window.addEventListener('hashchange', routed);
+  cleanup.push(() => { document.removeEventListener('click', leave, true); document.removeEventListener('keydown', leave, true); window.removeEventListener('hashchange', routed); });
 
   // Roam can't list a graph's stored files, so the extension notes the files it sees in blocks, to
   // know later which of them no block uses any more. A scan when Roam is idle, then now and then.

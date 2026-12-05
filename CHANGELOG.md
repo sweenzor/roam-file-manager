@@ -7,6 +7,7 @@
 - `.jpe`, `.jfif`, `.pjpeg`, `.apng` and other picture extensions count as pictures, and a file with an unknown extension takes its kind from the type Roam's storage gives it. A file named as a picture that the browser can't draw shows its icon, not a broken picture.
 - The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
 - A file whose name has parentheses in it, such as "Report (1).pdf", is read whole: it was cut at the ")", so its type showed the rest of its name, wrapped over the rows below. The type is only ever a short extension, on one line.
+- Going to a page with another extension's button, such as the daily-note arrows of Yesterday & Tomorrow, closes Files. The page changed underneath and Files stayed on top.
 
 ## 0.1.0
 
