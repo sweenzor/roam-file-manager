@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Unused lists every file the graph stores that no block holds, also files whose block was gone before File Manager was installed (Roam's new `roamAlphaAPI.file.list`). Sizes, dates and names of the graph's files come from the same list, so a first open fetches far less.
+- Pictures for files the browser can't show by itself, in the thumbnails, the list and the hover preview: iPhone photos (HEIC, HEIF) and TIFF, decoded in the extension (libheif and UTIF, in a worker that starts only when needed); a PDF's first page, drawn with the pdf.js Roam ships; Word, Excel, PowerPoint, OpenDocument and Apple iWork files show the picture they saved of themselves, or their first lines; text files (txt, md, csv, tsv, json, html, code) show their first lines.
+- `.jpe`, `.jfif`, `.pjpeg`, `.apng` and other picture extensions count as pictures, and a file with an unknown extension takes its kind from the type Roam's storage gives it. A file named as a picture that the browser can't draw shows its icon, not a broken picture.
 - The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
 - A file whose name has parentheses in it, such as "Report (1).pdf", is read whole: it was cut at the ")", so its type showed the rest of its name, wrapped over the rows below. The type is only ever a short extension, on one line.
 

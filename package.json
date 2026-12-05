@@ -12,5 +12,10 @@
   "devDependencies": {
     "esbuild": "0.24.0",
     "typescript": "5.6.3"
+  },
+  "dependencies": {
+    "libheif-js": "1.23.5",
+    "pako": "2.1.0",
+    "utif2": "4.1.0"
   }
 }

@@ -97,12 +97,20 @@ export function extOf(key: string): string {
 }
 
 const KINDS: Record<string, Kind> = {};
-for (const e of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'heic', 'heif', 'ico', 'tif', 'tiff']) KINDS[e] = 'image';
+for (const e of ['png', 'apng', 'jpg', 'jpeg', 'jpe', 'jfif', 'pjpeg', 'pjp', 'gif', 'webp', 'svg', 'bmp', 'dib', 'avif', 'heic', 'heif', 'heics', 'heifs', 'hif', 'avci', 'ico', 'cur', 'tif', 'tiff']) KINDS[e] = 'image';
 for (const e of ['mp3', 'wav', 'm4a', 'ogg', 'oga', 'flac', 'aac', 'opus', 'weba']) KINDS[e] = 'audio';
-for (const e of ['mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi', 'ogv']) KINDS[e] = 'video';
+for (const e of ['mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi', 'ogv', 'qt', '3gp']) KINDS[e] = 'video';
 KINDS.pdf = 'pdf';
 
 export const kindOf = (ext: string): Kind => KINDS[ext] ?? 'other';
+
+/** A file whose extension says nothing (none, or one not listed above) takes its kind from the type storage gives it. */
+export function kindOfType(ext: string, mime: string | null | undefined): Kind {
+  const k = kindOf(ext);
+  if (k !== 'other' || !mime) return k;
+  const m = mime.toLowerCase();
+  return m.startsWith('image/') ? 'image' : m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : m === 'application/pdf' ? 'pdf' : 'other';
+}
 
 /** The address a picture or video is drawn from. Roam's desktop app serves a local graph's files at
  *  http://127.0.0.1:<port>/local-asset/<graph>/<file>, the port being Roam's server-port (3333 unless
@@ -151,7 +159,8 @@ export function collect(blocks: Iterable<BlockRow>): Map<string, FileEntry> {
 export type SortKey = 'name' | 'kind' | 'size' | 'mentions' | 'added';
 
 /** unused: no block holds it now. own: it is stored under this graph, so it can be deleted from here. */
-export interface Row extends FileEntry { size: number | null; unused: boolean; own: boolean; lastUsed: number }
+/** mime: the type storage gives the file (null until its metadata is read). */
+export interface Row extends FileEntry { size: number | null; unused: boolean; own: boolean; lastUsed: number; mime?: string | null }
 
 /** What the delete confirmation warns about: the ticked files that are still in blocks, and what kind of hole they leave. */
 export function inUse(rows: Row[]): { files: number; blocks: number; images: boolean; others: boolean } {

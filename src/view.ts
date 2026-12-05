@@ -4,6 +4,7 @@
 // with thousands of files scrolls as fast as one with ten.
 import { h, icon } from './dom.ts';
 import { getStill, putStill } from './store.ts';
+import { decodeStillOf, isText, stillWay, textHead, zipDocLook, ZIP_DOC_EXTS } from './decode.ts';
 import { countText, compare, formatSize, inUseWarning, isEncrypted, srcOf, type Kind, type Row, type SortKey } from './files.ts';
 
 /** The address a file is drawn from: its own, or for a local graph's file, where Roam's desktop app serves it
@@ -97,6 +98,15 @@ export const STYLES = `
 .rfm-view .rfm-tile-meta>*{flex:0 0 auto}
 .rfm-view .rfm-tile-meta .rfm-col-mentions{margin-left:auto}
 .rfm-view.rfm-grid .rm-pages-row-header{display:none}
+.rfm-view .rfm-tile-pic .rfm-tile-look{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+.rfm-still>img.rfm-page,.rfm-view .rfm-tile-pic img.rfm-page{object-position:top}
+.rfm-text{box-sizing:border-box;width:100%;height:100%;overflow:hidden;padding:8px 10px;background:#fff;color:#394b59;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;text-align:left;tab-size:4;cursor:pointer}
+.rfm-text-mono{font-family:Menlo,Monaco,Consolas,"Courier New",monospace;white-space:pre;word-break:normal}
+/* a tile's text: a page, its top in view, the tile's grey round it and the tick box on the grey */
+.rfm-view .rfm-tile-pic .rfm-still-text{box-sizing:border-box;padding:12px 14px 0 38px;align-items:stretch}
+.rfm-view .rfm-tile-pic .rfm-still-text .rfm-text{border-radius:2px 2px 0 0;box-shadow:0 0 0 1px rgba(16,22,26,.1),0 1px 3px rgba(16,22,26,.12)}
+.rfm-preview-text{width:360px;height:auto;max-height:360px;font-size:12px;padding:10px 12px;border-radius:3px;cursor:default}
+.bp3-dark .rfm-text{background:#30404d;color:#bfccd6}
 .rfm-view .rfm-grid-only{display:none}
 .rfm-view.rfm-grid .rfm-grid-only{display:inline-flex}
 .rfm-view .toolbar-action-button-group{display:flex;align-items:center}
@@ -117,8 +127,26 @@ export function pagesOf(r: Row): string[] {
   return out;
 }
 
-/** Pictures and videos show a preview when the pointer is on their thumbnail or icon. */
-const previewable = (r: Row) => (r.kind === 'image' || r.kind === 'video') && !isEncrypted(r.key);
+// ---------- what a file looks like ----------
+// A picture the browser draws by itself is shown as it is. Every other file that can be shown gets a "look":
+// a picture made once on this device (a video's first frame, a HEIC/TIFF photo, a PDF's first page, the
+// picture a document saved of itself) or its first lines of text. Looks are kept with the file's metadata.
+type LookWay = 'video' | 'heif' | 'tiff' | 'pdf' | 'zip' | 'text';
+export type Look = { picture: string } | { text: string } | false;
+/** The largest file a look is made from: everything but a video is read whole. */
+const LOOK_MAX = 60 * 1024 * 1024;
+export function lookWay(r: Row): LookWay | null {
+  if (isEncrypted(r.key)) return null;
+  const w = stillWay(r);
+  if (w) return w;
+  if (ZIP_DOC_EXTS.has(r.ext)) return 'zip';
+  if (isText(r) || r.ext === 'html' || r.ext === 'htm') return 'text';
+  return null;
+}
+/** A picture the browser draws as it is (not one of the ones that need a look). */
+const plainPicture = (r: Row) => r.kind === 'image' && !isEncrypted(r.key) && !lookWay(r);
+/** Files with something to show larger when the pointer is on their thumbnail or icon. */
+const previewable = (r: Row) => plainPicture(r) || lookWay(r) !== null;
 
 // ---------- a video's still ----------
 // Roam stores no thumbnails, so a video's still is its own first frame: decoded once by this
@@ -126,8 +154,7 @@ const previewable = (r: Row) => (r.kind === 'image' || r.kind === 'video') && !i
 // A video this browser has no decoder for (HEVC .mov files where the system can't decode HEVC)
 // has no frame to show and keeps the video icon.
 const STILL_MAX = 320, STILL_WAIT = 15000, STILLS_AT_ONCE = 3;
-const stills = new Map<string, string | false>();
-const stillsPending = new Map<string, Promise<string | false | undefined>>();
+const stillsPending = new Map<string, Promise<Look | undefined>>();
 /** Who is waiting for each still: rows are redrawn and scroll away, so the askers change while it waits its turn. */
 const stillsWanted = new Map<string, (() => boolean)[]>();
 let stillsRunning = 0;
@@ -156,9 +183,23 @@ function decodeStill(url: string): Promise<string | false> {
   });
 }
 
-/** The still of a video as a data URL; false when this browser can't decode it; undefined when `wanted` said no by the time its turn came. */
-export function videoStillUrl(r: Row, wanted: () => boolean = () => true): Promise<string | false | undefined> {
-  const known = stills.get(r.key);
+const looks = new Map<string, Look>();
+const lookOfStored = (s: string): Look => (s.startsWith('text:') ? { text: s.slice(5) } : { picture: s });
+async function makeLook(r: Row, way: LookWay): Promise<Look> {
+  if (way !== 'video' && (r.size ?? 0) > LOOK_MAX) return false;
+  const src = srcOfRow(r);
+  if (way === 'video') { const s = await decodeStill(src); return s ? { picture: s } : false; }
+  if (way === 'text') { const t = await textHead(src, r.ext, r.size); return t === false ? false : { text: t }; }
+  if (way === 'zip') return zipDocLook(src, r.ext, r.size);
+  const s = await decodeStillOf(way, src);
+  return s ? { picture: s } : false;
+}
+
+/** A file's look; false when there is none to show; undefined when `wanted` said no by the time its turn came. */
+export function lookOf(r: Row, wanted: () => boolean = () => true): Promise<Look | undefined> {
+  const way = lookWay(r);
+  if (!way) return Promise.resolve(false);
+  const known = looks.get(r.key);
   if (known !== undefined) return Promise.resolve(known);
   let p = stillsPending.get(r.key);
   stillsWanted.set(r.key, [...(stillsWanted.get(r.key) ?? []), wanted]);
@@ -166,16 +207,16 @@ export function videoStillUrl(r: Row, wanted: () => boolean = () => true): Promi
     p = (async () => {
       try {
         const saved = await getStill(r.key).catch(() => undefined);
-        if (saved) { stills.set(r.key, saved); return saved; }
+        if (saved) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
         if (stillsRunning >= STILLS_AT_ONCE) await new Promise<void>((go) => stillsWaiting.push(go));
         stillsRunning++;
         try {
-          // rows scroll away: a video nobody is looking at any more isn't fetched
+          // rows scroll away: a file nobody is looking at any more isn't fetched
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return undefined;
-          const s = await decodeStill(srcOfRow(r));
-          stills.set(r.key, s);
-          if (s) putStill(r.key, s).catch(() => {});
-          return s;
+          const l = await makeLook(r, way);
+          looks.set(r.key, l);
+          if (l) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
+          return l;
         } finally { stillsRunning--; stillsWaiting.pop()?.(); }
       } finally { stillsPending.delete(r.key); stillsWanted.delete(r.key); }
     })();
@@ -184,15 +225,38 @@ export function videoStillUrl(r: Row, wanted: () => boolean = () => true): Promi
   return p;
 }
 
-/** The element for a video's still: its first frame, or the video icon while it loads and when there is no frame to show. */
-export function videoStill(r: Row, cls: string): HTMLElement {
-  const box = h('span', { class: `${cls} rfm-still` }, icon(KIND_ICON.video));
-  if (isEncrypted(r.key)) return box;
-  const show = (s: string | false | undefined) => { if (s) box.replaceChildren(h('img', { src: s, alt: '' })); };
-  const known = stills.get(r.key);
-  if (known !== undefined) show(known); else videoStillUrl(r, () => box.isConnected).then(show);
+/** The still of a video as a data URL; false when this browser can't decode it; undefined when `wanted` said no by the time its turn came. */
+export const videoStillUrl = (r: Row, wanted: () => boolean = () => true): Promise<string | false | undefined> =>
+  lookOf(r, wanted).then((l) => (l === undefined ? undefined : l && 'picture' in l ? l.picture : false));
+
+/** A picture as the browser draws it. A file named as a picture that the browser can't draw after all shows
+ *  its icon instead (what is in the file decides, not its name). */
+function pictureEl(r: Row, cls: string, fallback: HTMLElement = h('span', { class: 'rfm-thumb-icon' }, icon(KIND_ICON[r.kind]))): HTMLImageElement {
+  const img = h('img', { class: cls || null, src: srcOfRow(r), loading: 'lazy', decoding: 'async', alt: '' });
+  img.addEventListener('error', () => { if (img.getAttribute('src')) img.replaceWith(fallback); });
+  return img;
+}
+
+/** A text look: the first lines, in a box like a page. */
+const textEl = (r: Row, text: string, cls = '') => h('div', { class: `rfm-text${MONO.has(r.ext) ? ' rfm-text-mono' : ''} ${cls}`.trim() }, text);
+const MONO = new Set(['json', 'jsonl', 'ndjson', 'geojson', 'csv', 'tsv', 'tab', 'xlsx', 'xlsm', 'xltx', 'ods', 'numbers', 'log', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'edn', 'css', 'js', 'mjs', 'ts', 'py', 'rb', 'sh', 'sql', 'r', 'c', 'h', 'cpp', 'java', 'go', 'rs', 'swift', 'kt', 'lua', 'php', 'srt', 'vtt', 'bib', 'tex']);
+
+/** The element for a file's look: its picture, its first lines when `text` (too small to read in a list row, so
+ *  the icon stays there), or the file's icon while it loads and when there is nothing to show. */
+export function lookEl(r: Row, cls: string, text = false): HTMLElement {
+  const box = h('span', { class: `${cls} rfm-still` }, icon(KIND_ICON[r.kind]));
+  if (!lookWay(r)) return box;
+  const show = (l: Look | undefined) => {
+    // a page (a PDF's, a document's) is shown from its top
+    if (l && 'picture' in l) box.replaceChildren(h('img', { src: l.picture, alt: '', class: lookWay(r) === 'pdf' || lookWay(r) === 'zip' ? 'rfm-page' : null }));
+    else if (l && text) { box.replaceChildren(textEl(r, l.text)); box.classList.add('rfm-still-text'); }
+  };
+  const known = looks.get(r.key);
+  if (known !== undefined) show(known); else lookOf(r, () => box.isConnected).then(show);
   return box;
 }
+/** The element for a video's still: its first frame, or the video icon while it loads and when there is no frame to show. */
+export const videoStill = (r: Row, cls: string) => lookEl(r, cls);
 
 /** Removes a row and stops its thumbnail if it is still loading. */
 function drop(el: HTMLElement) {
@@ -430,9 +494,8 @@ export class FilesView {
   private rowEl(r: Row): HTMLDivElement {
     // a file stored under another graph can't be deleted from here, so it can't be ticked
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
-    const thumb = r.kind === 'image' && r.size != null && r.size <= THUMB_MAX && !isEncrypted(r.key)
-      ? h('img', { class: 'rfm-thumb', src: srcOfRow(r), loading: 'lazy', decoding: 'async', alt: '' })
-      : r.kind === 'video' ? videoStill(r, 'rfm-thumb-icon')
+    const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, 'rfm-thumb')
+      : lookWay(r) ? lookEl(r, 'rfm-thumb-icon')
       : h('span', { class: 'rfm-thumb-icon' }, icon(KIND_ICON[r.kind]));
     if (previewable(r)) this.previewOn(thumb, r);
     const n = r.uses.length;
@@ -453,11 +516,13 @@ export class FilesView {
   private tileEl(r: Row): HTMLDivElement {
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
     const open = !isEncrypted(r.key) && r.size != null && r.size <= GRID_THUMB_MAX;
-    const pic = r.kind === 'image' && open ? h('img', { src: srcOfRow(r), loading: 'lazy', decoding: 'async', alt: '' })
+    const pic = plainPicture(r) && open ? pictureEl(r, '', icon(KIND_ICON[r.kind]))
       // a video plays in its tile with the browser's own controls; nothing of it is fetched until then. The
       // controls come when the pointer does (or with a click): at rest Roam's desktop app draws the player's
       // loading circle over the still for good, so a tile at rest is the still alone
       : r.kind === 'video' && previewable(r) ? h('video', { src: srcOfRow(r), preload: 'none', playsinline: true })
+      // a photo the browser can't draw, a PDF's first page, a document's first lines
+      : lookWay(r) && r.kind !== 'video' ? lookEl(r, 'rfm-tile-look', true)
       : icon(KIND_ICON[r.kind]);
     // its picture is the shared still (videoStillUrl); a video this browser has no decoder for keeps the icon and gets no player
     if (pic instanceof HTMLVideoElement) videoStillUrl(r, () => pic.isConnected).then((s) => {
@@ -548,6 +613,7 @@ export class FilesView {
   private hidePreviewSoon() { clearTimeout(this.previewTimer); this.previewTimer = window.setTimeout(() => this.hidePreview(), 300); }
   private hidePreview() {
     clearTimeout(this.previewTimer);
+    this.previewAsk++;
     const media = this.preview?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video');
     // stop a picture that is still loading, and a video that is still streaming
     if (media instanceof HTMLVideoElement) { media.pause(); media.removeAttribute('src'); media.load(); }
@@ -557,10 +623,24 @@ export class FilesView {
   private showPreview(el: HTMLElement, r: Row) {
     this.hidePreview();
     if (!el.isConnected) return;
-    const a = el.getBoundingClientRect();
     const video = r.kind === 'video';
     // a video this browser can't decode has nothing to play
-    if (video && stills.get(r.key) === false) return;
+    if (video && looks.get(r.key) === false) return;
+    // a file with a look shows it larger: the picture made of it, or more of its lines
+    if (!video && !plainPicture(r)) {
+      const asked = ++this.previewAsk;
+      void lookOf(r, () => el.isConnected).then((l) => {
+        if (!l || asked !== this.previewAsk || !el.isConnected || !el.matches(':hover')) return;
+        this.showPreviewOf(el, r, 'picture' in l ? h('img', { class: 'rfm-preview-img', src: l.picture, alt: '' }) : textEl(r, l.text, 'rfm-preview-text'));
+      });
+      return;
+    }
+    this.showPreviewOf(el, r, null);
+  }
+  private previewAsk = 0;
+  private showPreviewOf(el: HTMLElement, r: Row, look: HTMLElement | null) {
+    const a = el.getBoundingClientRect();
+    const video = r.kind === 'video';
     const box = h('div', { class: 'bp3-transition-container bp3-popover-enter-done', style: { position: 'fixed', left: `${a.right + 10}px`, top: `${a.top}px`, zIndex: '30', visibility: 'hidden' } });
     // shown once the picture or video has a size, and kept inside the window
     const place = () => {
@@ -569,10 +649,12 @@ export class FilesView {
       box.style.visibility = '';
     };
     // a video starts by itself without sound; its controls turn the sound on
-    const media = video
+    const media = look ?? (video
       ? h('video', { class: 'rfm-preview-img rfm-preview-video', src: srcOfRow(r), autoplay: true, loop: true, playsinline: true, controls: true })
-      : h('img', { class: 'rfm-preview-img', src: srcOfRow(r), alt: '' });
+      : h('img', { class: 'rfm-preview-img', src: srcOfRow(r), alt: '' }));
     if (media instanceof HTMLVideoElement) media.muted = true;
+    if (media instanceof HTMLImageElement && media.complete && media.naturalWidth) requestAnimationFrame(place);
+    else if (!(media instanceof HTMLImageElement || media instanceof HTMLVideoElement)) requestAnimationFrame(place);
     media.addEventListener(video ? 'loadeddata' : 'load', () => {
       if (media instanceof HTMLVideoElement && !media.videoWidth) { if (this.preview?.contains(media)) this.hidePreview(); return; }
       place();
@@ -625,8 +707,8 @@ export class FilesView {
     const iconEl = () => h('span', { class: 'rfm-delete-thumb rfm-thumb-icon' }, icon(KIND_ICON[r.kind]));
     let el: HTMLElement;
     if (isEncrypted(r.key)) el = iconEl();
-    else if (r.kind === 'image' && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = h('img', { class: 'rfm-delete-thumb', src: srcOfRow(r), loading: 'lazy', decoding: 'async', alt: '' });
-    else if (r.kind === 'video') el = videoStill(r, 'rfm-delete-thumb rfm-thumb-icon');
+    else if (plainPicture(r) && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = pictureEl(r, 'rfm-delete-thumb', iconEl());
+    else if (lookWay(r)) el = lookEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else el = iconEl();
     if (previewable(r)) this.previewOn(el, r);
     return el;

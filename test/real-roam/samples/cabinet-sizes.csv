@@ -1,0 +1,6 @@
+unit,width_mm,height_mm,depth_mm,doors
+base sink,800,720,560,2
+base drawers,600,720,560,0
+wall left,600,700,320,2
+wall right,600,700,320,2
+tall pantry,600,2100,560,2
