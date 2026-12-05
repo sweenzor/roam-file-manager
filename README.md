@@ -85,7 +85,7 @@ Thumbnails have no column headings, so the sort button next to the search sorts 
 
 ## Previews
 
-Hover over a picture to see it larger.
+Hover over a picture, in the list or the thumbnail view, to see it larger: up to 720 pixels a side, as much as the window has room for.
 
 ![Hovering over a picture in the list shows it larger](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/preview.png)
 

@@ -24,7 +24,9 @@ const afterPaint = (fn: () => void) => {
   setTimeout(run, 150); // a hidden window draws no frames
 };
 const OVERSCAN = 8;
-/** Roam stores no thumbnails, so a picture's preview is the picture itself: only small ones are shown. */
+/** The largest side of the preview shown when the pointer is on a thumbnail. */
+const PREVIEW_MAX = 720;
+/** Roam stores no thumbnails, so a picture's thumbnail is the picture itself up to this size; a larger one gets a small copy (pictureStill). */
 const THUMB_MAX = 1.5 * 1024 * 1024;
 /** The delete confirmation shows few files at a time and loads them as they scroll into view, so larger pictures are fine there. */
 const DIALOG_THUMB_MAX = 10 * 1024 * 1024;
@@ -86,8 +88,8 @@ export const STYLES = `
 .rfm-still{overflow:hidden}
 .rfm-still>img{width:100%;height:100%;object-fit:cover;border-radius:3px;display:block}
 .rfm-preview{padding:6px;line-height:0}
-.rfm-preview-img{max-width:360px;max-height:360px;border-radius:3px;display:block}
-.rfm-preview-video{max-width:480px;background:#000}
+.rfm-preview-img{max-width:var(--rfm-preview-w,720px);max-height:var(--rfm-preview-h,720px);border-radius:3px;display:block}
+.rfm-preview-video{background:#000}
 .rfm-view .rfm-tile{box-sizing:border-box;border-radius:3px}
 .rfm-view .rfm-tile-pic{position:relative;border-radius:3px;overflow:hidden;background:#f5f8fa;display:flex;align-items:center;justify-content:center;color:#8a9ba8;cursor:pointer}
 .rfm-view .rfm-tile-pic img,.rfm-view .rfm-tile-pic video{width:100%;height:100%;object-fit:cover;display:block}
@@ -105,7 +107,7 @@ export const STYLES = `
 /* a tile's text: a page, its top in view, the tile's grey round it and the tick box on the grey */
 .rfm-view .rfm-tile-pic .rfm-still-text{box-sizing:border-box;padding:12px 14px 0 38px;align-items:stretch}
 .rfm-view .rfm-tile-pic .rfm-still-text .rfm-text{border-radius:2px 2px 0 0;box-shadow:0 0 0 1px rgba(16,22,26,.1),0 1px 3px rgba(16,22,26,.12)}
-.rfm-preview-text{width:360px;height:auto;max-height:360px;font-size:12px;padding:10px 12px;border-radius:3px;cursor:default}
+.rfm-preview-text{width:min(560px,var(--rfm-preview-w,560px));height:auto;max-height:min(560px,var(--rfm-preview-h,560px));font-size:12px;padding:10px 12px;border-radius:3px;cursor:default}
 .bp3-dark .rfm-text{background:#30404d;color:#bfccd6}
 .rfm-view .rfm-grid-only{display:none}
 .rfm-view.rfm-grid .rfm-grid-only{display:inline-flex}
@@ -201,6 +203,11 @@ export function lookOf(r: Row, wanted: () => boolean = () => true): Promise<Look
   if (!way) return Promise.resolve(false);
   const known = looks.get(r.key);
   if (known !== undefined) return Promise.resolve(known);
+  return stillOf(r, wanted, () => makeLook(r, way));
+}
+
+/** A file's look from the device, else made by `make` (a few at a time, and only while someone still wants it) and kept. */
+function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Promise<Look | undefined> {
   let p = stillsPending.get(r.key);
   stillsWanted.set(r.key, [...(stillsWanted.get(r.key) ?? []), wanted]);
   if (!p) {
@@ -213,7 +220,7 @@ export function lookOf(r: Row, wanted: () => boolean = () => true): Promise<Look
         try {
           // rows scroll away: a file nobody is looking at any more isn't fetched
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return undefined;
-          const l = await makeLook(r, way);
+          const l = await make();
           looks.set(r.key, l);
           if (l) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
           return l;
@@ -228,6 +235,50 @@ export function lookOf(r: Row, wanted: () => boolean = () => true): Promise<Look
 /** The still of a video as a data URL; false when this browser can't decode it; undefined when `wanted` said no by the time its turn came. */
 export const videoStillUrl = (r: Row, wanted: () => boolean = () => true): Promise<string | false | undefined> =>
   lookOf(r, wanted).then((l) => (l === undefined ? undefined : l && 'picture' in l ? l.picture : false));
+
+// ---------- a large picture's small copy ----------
+// A picture over the size a thumbnail loads whole (a big GIF, a phone photo) is drawn once into a small
+// copy the first time its thumbnail comes into view, kept on the device with the other stills, and shown
+// from there after that. Its preview is still the picture itself.
+const PICTURE_STILL_SIDE = 480;
+function decodePicture(url: string): Promise<string | false> {
+  return new Promise((done) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous'; img.decoding = 'async';
+    const t = setTimeout(() => { img.src = ''; done(false); }, STILL_WAIT * 2);
+    img.onerror = () => { clearTimeout(t); done(false); };
+    img.onload = () => {
+      clearTimeout(t);
+      try {
+        const k = Math.min(1, PICTURE_STILL_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+        // WebP keeps a transparent picture transparent
+        done(c.toDataURL('image/webp', 0.8));
+      } catch { done(false); }
+    };
+    img.src = url;
+  });
+}
+/** Whether a picture is drawn from its small copy where a thumbnail would load more than `max` bytes. */
+const bigPicture = (r: Row, max: number) => plainPicture(r) && r.size != null && r.size > max && r.size <= LOOK_MAX;
+/** A large picture's small copy, made the first time it is wanted; false when it can't be drawn. */
+function pictureStill(r: Row, wanted: () => boolean): Promise<Look | undefined> {
+  const known = looks.get(r.key);
+  if (known !== undefined) return Promise.resolve(known);
+  return stillOf(r, wanted, async () => { const s = await decodePicture(srcOfRow(r)); return s ? { picture: s } : false; });
+}
+/** The element for a large picture's thumbnail: its small copy, or its icon while that is made and when there is none. */
+function pictureStillEl(r: Row, cls: string): HTMLElement {
+  const box = h('span', { class: `${cls} rfm-still` }, icon(KIND_ICON[r.kind]));
+  const show = (l: Look | undefined) => { if (l && 'picture' in l) box.replaceChildren(h('img', { src: l.picture, alt: '' })); };
+  // undefined: its turn came while nobody was looking (rows redrawn); this box is, so it asks again
+  const ask = (): unknown => pictureStill(r, () => box.isConnected).then((l) => (l === undefined && box.isConnected ? ask() : show(l)));
+  const known = looks.get(r.key);
+  if (known !== undefined) show(known); else void ask();
+  return box;
+}
 
 /** A picture as the browser draws it. A file named as a picture that the browser can't draw after all shows
  *  its icon instead (what is in the file decides, not its name). */
@@ -251,8 +302,9 @@ export function lookEl(r: Row, cls: string, text = false): HTMLElement {
     if (l && 'picture' in l) box.replaceChildren(h('img', { src: l.picture, alt: '', class: lookWay(r) === 'pdf' || lookWay(r) === 'zip' ? 'rfm-page' : null }));
     else if (l && text) { box.replaceChildren(textEl(r, l.text)); box.classList.add('rfm-still-text'); }
   };
+  const ask = (): unknown => lookOf(r, () => box.isConnected).then((l) => (l === undefined && box.isConnected ? ask() : show(l)));
   const known = looks.get(r.key);
-  if (known !== undefined) show(known); else lookOf(r, () => box.isConnected).then(show);
+  if (known !== undefined) show(known); else void ask();
   return box;
 }
 /** The element for a video's still: its first frame, or the video icon while it loads and when there is no frame to show. */
@@ -495,6 +547,7 @@ export class FilesView {
     // a file stored under another graph can't be deleted from here, so it can't be ticked
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
     const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, 'rfm-thumb')
+      : bigPicture(r, THUMB_MAX) ? pictureStillEl(r, 'rfm-thumb-icon')
       : lookWay(r) ? lookEl(r, 'rfm-thumb-icon')
       : h('span', { class: 'rfm-thumb-icon' }, icon(KIND_ICON[r.kind]));
     if (previewable(r)) this.previewOn(thumb, r);
@@ -517,6 +570,7 @@ export class FilesView {
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
     const open = !isEncrypted(r.key) && r.size != null && r.size <= GRID_THUMB_MAX;
     const pic = plainPicture(r) && open ? pictureEl(r, '', icon(KIND_ICON[r.kind]))
+      : bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, 'rfm-tile-look')
       // a video plays in its tile with the browser's own controls; nothing of it is fetched until then. The
       // controls come when the pointer does (or with a click): at rest Roam's desktop app draws the player's
       // loading circle over the still for good, so a tile at rest is the still alone
@@ -533,9 +587,12 @@ export class FilesView {
     const n = r.uses.length;
     const arm = () => { if (pic instanceof HTMLVideoElement && pic.isConnected) pic.controls = true; };
     if (pic instanceof HTMLVideoElement) pic.addEventListener('click', () => { if (!pic.controls) { arm(); void pic.play().catch(() => {}); } });
+    const picBox = h('div', { class: 'rfm-tile-pic', style: { height: `${Math.round(this.tileW * 0.75)}px` }, onClick: (e: Event) => { if (!(e.target as HTMLElement).closest('label, video')) this.actions.openFile(r); } }, pic,
+      h('label', { class: `bp3-control bp3-checkbox rfm-tile-check${r.own ? '' : ' bp3-disabled'}` }, cb, h('span', { class: 'bp3-control-indicator' })));
+    // the picture larger beside the tile, as in the list (a video plays in its tile instead)
+    if (previewable(r) && r.kind !== 'video') this.previewOn(picBox, r);
     return h('div', { class: 'rfm-tile', onPointerenter: arm },
-      h('div', { class: 'rfm-tile-pic', style: { height: `${Math.round(this.tileW * 0.75)}px` }, onClick: (e: Event) => { if (!(e.target as HTMLElement).closest('label, video')) this.actions.openFile(r); } }, pic,
-        h('label', { class: `bp3-control bp3-checkbox rfm-tile-check${r.own ? '' : ' bp3-disabled'}` }, cb, h('span', { class: 'bp3-control-indicator' }))),
+      picBox,
       h('a', { class: 'rm-pages-title-text rfm-tile-name', onClick: () => this.actions.openFile(r) }, h('strong', {}, r.name)),
       h('div', { class: 'rfm-tile-meta bp3-text-small' },
         h('span', { class: 'rfm-col-type' }, r.ext.toUpperCase()),
@@ -641,11 +698,17 @@ export class FilesView {
   private showPreviewOf(el: HTMLElement, r: Row, look: HTMLElement | null) {
     const a = el.getBoundingClientRect();
     const video = r.kind === 'video';
+    // as large as the window leaves room for, up to PREVIEW_MAX, beside the thumbnail on the side with more room
+    const right = window.innerWidth - a.right - 10 - 8, left = a.left - 10 - 8;
+    const onRight = right >= Math.min(PREVIEW_MAX, left);
+    const w = Math.max(160, Math.min(PREVIEW_MAX, onRight ? right : left) - 12), hgt = Math.max(160, Math.min(PREVIEW_MAX, window.innerHeight - 16) - 12);
     const box = h('div', { class: 'bp3-transition-container bp3-popover-enter-done', style: { position: 'fixed', left: `${a.right + 10}px`, top: `${a.top}px`, zIndex: '30', visibility: 'hidden' } });
+    box.style.setProperty('--rfm-preview-w', `${w}px`); box.style.setProperty('--rfm-preview-h', `${hgt}px`);
     // shown once the picture or video has a size, and kept inside the window
     const place = () => {
       const b = box.getBoundingClientRect();
       box.style.top = `${Math.max(8, Math.min(a.top + a.height / 2 - b.height / 2, window.innerHeight - b.height - 8))}px`;
+      if (!onRight) box.style.left = `${Math.max(8, a.left - 10 - b.width)}px`;
       box.style.visibility = '';
     };
     // a video starts by itself without sound; its controls turn the sound on
@@ -708,6 +771,7 @@ export class FilesView {
     let el: HTMLElement;
     if (isEncrypted(r.key)) el = iconEl();
     else if (plainPicture(r) && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = pictureEl(r, 'rfm-delete-thumb', iconEl());
+    else if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else if (lookWay(r)) el = lookEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else el = iconEl();
     if (previewable(r)) this.previewOn(el, r);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findRefs, storageKey, extOf, srcOf, localId, isOwnKey, isOwnLocalKey, collect, compare, formatSize, kindOf, restOf, type Row, inUseWarning, countText } from '../src/files.ts';
+import { findRefs, storageKey, extOf, extOfType, sniffType, srcOf, localId, isOwnKey, isOwnLocalKey, collect, compare, formatSize, kindOf, restOf, type Row, inUseWarning, countText } from '../src/files.ts';
 
 const U = (id: string, g = 'g') => `https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/imgs%2Fapp%2F${g}%2F${id}?alt=media&token=t-${id}`;
 
@@ -160,7 +160,46 @@ test('the type is the text after the last period, only when it looks like an ext
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G. Two Pager- Sample Pack (1'), '');
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.17.2023 Summary'), '');
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.17.2022'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.2022'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.3gp'), '3gp');
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.tar.gz'), 'gz');
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.xlsx'), 'xlsx');
   assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.HEIC.enc'), 'heic');
+});
+
+const T = (stored: string) => `${U(stored).replace(/\?.*$/, '')}?alt=media&token=2a3ea0ca-131b-4634-918b-a1836b6be4ef`;
+
+test('an older upload whose own name had a ")" without its "(" is read up to its token', () => {
+  // "Report (6.17.2022).pdf" was stored as "<id>.17.2022).pdf"
+  const url = T('I-H0FO1fPK.17.2022).pdf');
+  for (const s of [`{{[[pdf]]: ${url}}}`, `![](${url})`, `[x](${url}) after`, `text ${url} text`]) {
+    const r = findRefs(s);
+    assert.equal(r.length, 1, s);
+    assert.equal(r[0].url, url, s);
+    assert.equal(storageKey(url), 'imgs/app/g/I-H0FO1fPK.17.2022).pdf');
+  }
+  assert.equal(extOf('imgs/app/g/I-H0FO1fPK.17.2022).pdf'), 'pdf');
+  // two addresses side by side stay two
+  const a = U('a.png'), b = T('b.png');
+  assert.deepEqual(findRefs(`![](${a})![](${b})`).map((x) => x.url), [a, b]);
+  assert.deepEqual(findRefs(`![](${b})![](${b})`).map((x) => x.url), [b, b]);
+  assert.equal(findRefs(`(see ![](${b}))`)[0].url, b);
+});
+
+test('a file stored without an extension gets one from its first bytes', () => {
+  const b = (...v: (number | string)[]) => new Uint8Array(v.flatMap((x) => (typeof x === 'string' ? [...x].map((c) => c.charCodeAt(0)) : [x])));
+  assert.equal(sniffType(b(0xff, 0xd8, 0xff, 0xe0)), 'image/jpeg');
+  assert.equal(sniffType(b(0x89, 'PNG', 13, 10)), 'image/png');
+  assert.equal(sniffType(b('GIF89a')), 'image/gif');
+  assert.equal(sniffType(b('RIFF', 0, 0, 0, 0, 'WEBPVP8 ')), 'image/webp');
+  assert.equal(sniffType(b('%PDF-1.7')), 'application/pdf');
+  assert.equal(sniffType(b(0, 0, 0, 0x18, 'ftypheic')), 'image/heic');
+  assert.equal(sniffType(b(0, 0, 0, 0x14, 'ftypqt  ')), 'video/quicktime');
+  assert.equal(sniffType(b(0, 0, 0, 0x20, 'ftypisom')), 'video/mp4');
+  assert.equal(sniffType(b('hello')), null);
+  assert.equal(extOfType('image/jpeg'), 'jpg');
+  assert.equal(extOfType('video/quicktime'), 'mov');
+  assert.equal(extOfType('application/octet-stream'), '');
+  assert.equal(extOfType(null), '');
 });

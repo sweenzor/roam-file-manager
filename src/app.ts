@@ -5,7 +5,7 @@ import { storageKey } from './files.ts';
 import { getMeta, putMeta, getSeen, putSeen, forget, fetchMeta, localMeta, listStored, type Meta, type Seen } from './store.ts';
 import { stopDecoders } from './decode.ts';
 import { FilesView, defaultState, srcOfRow, type ViewState } from './view.ts';
-import { kindOf, kindOfType, extOf, storedName, isLocal, isOwnKey, isOwnLocalKey } from './files.ts';
+import { kindOf, kindOfType, extOf, extOfType, storedName, isLocal, isOwnKey, isOwnLocalKey } from './files.ts';
 
 export const VIEW_ID = 'roam-file-manager';
 const api = () => (window as any).roamAlphaAPI;
@@ -126,6 +126,8 @@ export class App {
     if (!m) return;
     r.size = m.size;
     r.mime = m.type;
+    // an older upload stored as "<id>" alone: its type says what it is
+    if (!extOf(r.key) && m.type) r.ext = extOfType(m.type);
     r.kind = kindOfType(r.ext, m.type);
     if (m.created) r.added = m.created;
     if (m.fileName && r.name === storedName(r.key)) r.name = m.fileName;

@@ -6,6 +6,7 @@
 //  - seen: every file of this graph the extension has found in a block, with when it last saw it in
 //    use. Where Roam has no `roamAlphaAPI.file.list`, this is how a file that no block uses any more
 //    is found: it was seen before and isn't in any block now.
+import { sniffType } from './files.ts';
 /** gone: the file was deleted from here while blocks still held its link, so it is no longer listed. */
 export interface Meta { size: number; created: number; fileName: string | null; type: string | null; gone?: true }
 export interface Seen { id: string; graph: string; key: string; url: string; name: string; added: number; lastUsed: number; lastPage: string }
@@ -105,10 +106,33 @@ export async function listStored(): Promise<Stored[] | null> {
 
 export async function fetchMeta(url: string, signal?: AbortSignal): Promise<Meta | 'gone' | null> {
   const r = await fetch(url.replace(/[?#].*$/, ''), { signal });
+  // storage keeps the metadata of an older upload stored without an extension ("<id>") to itself (403,
+  // measured 2026-12-05), but gives the file with its token: then its first bytes say what it is
+  if (r.status === 403 && /[?&]token=/.test(url)) return fileHead(url, signal);
   if (r.status === 403 || r.status === 404) return 'gone';
   if (!r.ok) return null;
   const m = await r.json();
   return { size: +m.size || 0, created: Date.parse(m.timeCreated) || 0, fileName: m.metadata?.['file-name'] ?? null, type: m.contentType ?? null };
+}
+
+/** A file read from its download address: its size and, where storage gives no type, the type its first bytes say. 'gone' as fetchMeta. */
+async function fileHead(url: string, signal?: AbortSignal): Promise<Meta | 'gone' | null> {
+  const r = await fetch(url, { signal, headers: { Range: 'bytes=0-63' } });
+  if (r.status === 403 || r.status === 404) return 'gone';
+  if (!r.ok) return null;
+  const total = +(r.headers.get('content-range')?.split('/')[1] ?? '') || (r.status === 200 ? +(r.headers.get('content-length') ?? 0) : 0);
+  const head = new Uint8Array(r.status === 206 ? await r.arrayBuffer() : await firstBytes(r));
+  const given = (r.headers.get('content-type') ?? '').split(';')[0].trim();
+  const type = given && given !== 'application/octet-stream' ? given : sniffType(head) ?? (given || null);
+  return { size: total, created: 0, fileName: null, type };
+}
+/** The first chunk of a response, the rest not read. */
+async function firstBytes(r: Response): Promise<ArrayBuffer> {
+  const reader = r.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const c = await reader.read();
+  void reader.cancel().catch(() => {});
+  return c.value ? c.value.buffer.slice(c.value.byteOffset, c.value.byteOffset + Math.min(64, c.value.byteLength)) as ArrayBuffer : new ArrayBuffer(0);
 }
 
 /** A local graph's file, read where Roam's desktop app serves it to the page: its size, counted as it
