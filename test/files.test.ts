@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findRefs, storageKey, srcOf, localId, isOwnKey, isOwnLocalKey, collect, compare, formatSize, kindOf, restOf, type Row, inUseWarning, countText } from '../src/files.ts';
+import { findRefs, storageKey, extOf, srcOf, localId, isOwnKey, isOwnLocalKey, collect, compare, formatSize, kindOf, restOf, type Row, inUseWarning, countText } from '../src/files.ts';
 
 const U = (id: string, g = 'g') => `https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/imgs%2Fapp%2F${g}%2F${id}?alt=media&token=t-${id}`;
 
@@ -126,4 +126,41 @@ test('a local graph\'s own files are local-asset files of that graph, never a ho
   assert.equal(isOwnLocalKey('local-asset/g/a.png', 'g'), true);
   for (const k of ['imgs/app/g/a.png', 'local-asset/g2/a.png', 'local-asset/g/sub/a.png', 'local-asset/g/..', 'local-asset/g/', 'local-asset/g/a%2Fb.png', 'x/local-asset/g/a.png']) assert.equal(isOwnLocalKey(k, 'g'), false, k);
   assert.equal(isOwnKey('local-asset/g/a.png', 'g'), false);
+});
+
+// Roam keeps the uploaded file's own name after the id: periods, spaces (%20) and parentheses as they are
+const ODD = [
+  ['Xq4Lm8TzPa.%20Two%20Pager-%20Sample%20Pack%20(1).pdf', 'Xq4Lm8TzPa. Two Pager- Sample Pack (1).pdf', 'pdf'],
+  ['Rt5Yu7IoPk.8.%20ABC%20-%20Wind%20Farm%20Costs%20(2021%20Review).pdf', 'Rt5Yu7IoPk.8. ABC - Wind Farm Costs (2021 Review).pdf', 'pdf'],
+  ['Hj3Kl9MnBv.2%20(1).jpg', 'Hj3Kl9MnBv.2 (1).jpg', 'jpg'],
+  ['Z-W2e4R6tY.17.2023%20Summary%20(2023).PNG', 'Z-W2e4R6tY.17.2023 Summary (2023).PNG', 'png'],
+] as const;
+
+test('a file name with periods, spaces and parentheses is read whole, in every form Roam writes', () => {
+  for (const [stored, name, ext] of ODD) {
+    const url = U(stored);
+    for (const s of [`![](${url})`, `{{[[pdf]]: ${url}}}`, `{{pdf: ${url}}} after`, `[x](${url}) after`, `text ${url} text`]) {
+      const r = findRefs(s);
+      assert.equal(r.length, 1, s);
+      assert.equal(r[0].url, url, s);
+      assert.equal(storageKey(r[0].url), `imgs/app/g/${name}`);
+    }
+    assert.equal(extOf(`imgs/app/g/${name}`), ext);
+    assert.equal(restOf(`![](${url}) caption`), 'caption');
+  }
+});
+
+test('a ")" without its "(" still ends the address', () => {
+  const url = U('a.png');
+  assert.equal(findRefs(`(see ![](${url}))`)[0].url, url);
+});
+
+test('the type is the text after the last period, only when it looks like an extension', () => {
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.2 (1'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G. Two Pager- Sample Pack (1'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.17.2023 Summary'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G'), '');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.tar.gz'), 'gz');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.xlsx'), 'xlsx');
+  assert.equal(extOf('imgs/app/g/Ab1Cd2Ef3G.HEIC.enc'), 'heic');
 });
