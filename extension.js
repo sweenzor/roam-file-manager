@@ -1827,9 +1827,14 @@ function onload() {
   };
   document.addEventListener("click", leave, true);
   document.addEventListener("keydown", leave, true);
+  const routed = () => {
+    if (app.mounted) api2.ui.mainWindow.closeComponent(VIEW_ID);
+  };
+  window.addEventListener("hashchange", routed);
   cleanup.push(() => {
     document.removeEventListener("click", leave, true);
     document.removeEventListener("keydown", leave, true);
+    window.removeEventListener("hashchange", routed);
   });
   let lastInput = Date.now(), waiting2 = 0;
   const input = () => {

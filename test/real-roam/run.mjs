@@ -257,6 +257,12 @@ try {
   await sleep(800);
   const today = await evalIn(() => window.roamAlphaAPI.util.dateToPageTitle(new Date()));
   check('shows the date added in Roam\'s date format', kept?.added === today, kept?.added);
+  // another extension's button going to a page through the API (Yesterday & Tomorrow's daily-note
+  // arrows call mainWindow.openBlock): the list closes and the page shows
+  await evalIn((uid) => window.roamAlphaAPI.ui.mainWindow.openBlock({ block: { uid } }), pageUid);
+  const routed = await waitFor('the list to close', () => evalIn((v) => !document.querySelector(v), VIEW), 10000).then(() => true, () => false);
+  check('going to a page through the API closes the list and shows the page', routed && await evalIn((uid) => location.hash.endsWith(`/page/${uid}`) && !!document.querySelector('.roam-article .rm-title-display'), pageUid));
+  await openAllFiles();
   await search('');
   await sleep(500);
   const top = (await rows()).slice(0, 3).map((r) => r.name);

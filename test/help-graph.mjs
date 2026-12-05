@@ -350,6 +350,14 @@ check('opened again, the list draws only the rows in view', most > 0 && most < 6
 await page.click('.rm-left-sidebar__daily-notes');
 await page.waitForTimeout(1500);
 check('Daily Notes closes the list when Roam was already on Daily Notes', await page.evaluate(() => !document.querySelector('.rfm-view') && !!document.querySelector('.roam-log-container')));
+// another extension's button that goes to a page through the API (Yesterday & Tomorrow's daily-note
+// arrows call mainWindow.openBlock) changes the route under the list: the list closes, the page shows
+await page.click('.rm-left-sidebar__files');
+await page.waitForSelector('.rfm-view');
+const dnp = await page.evaluate(() => window.roamAlphaAPI.util.dateToPageUid(new Date(2022, 6, 9)));
+await page.evaluate((uid) => window.roamAlphaAPI.ui.mainWindow.openBlock({ block: { uid } }), dnp);
+await page.waitForTimeout(1500);
+check('going to a page through the API closes the list', await page.evaluate((uid) => !document.querySelector('.rfm-view') && location.hash.endsWith(`/page/${uid}`) && !!document.querySelector('.roam-article .rm-title-display'), dnp));
 await page.click('.rm-left-sidebar__files');
 await page.waitForSelector('.rfm-view');
 // the header row is Roam's own: same height, same cells, as the one of All Pages
