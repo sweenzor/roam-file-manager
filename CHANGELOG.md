@@ -6,6 +6,10 @@
 - Pictures for files the browser can't show by itself, in the thumbnails, the list and the hover preview: iPhone photos (HEIC, HEIF) and TIFF, decoded in the extension (libheif and UTIF, in a worker that starts only when needed); a PDF's first page, drawn with the pdf.js Roam ships; Word, Excel, PowerPoint, OpenDocument and Apple iWork files show the picture they saved of themselves, or their first lines; text files (txt, md, csv, tsv, json, html, code) show their first lines.
 - `.jpe`, `.jfif`, `.pjpeg`, `.apng` and other picture extensions count as pictures, and a file with an unknown extension takes its kind from the type Roam's storage gives it. A file named as a picture that the browser can't draw shows its icon, not a broken picture.
 - The sort arrows of a sorted column stay beside its name in the narrow list (for example with the right sidebar open); Mentions wrapped them onto a second line.
+- Larger previews: hovering over a thumbnail shows the picture up to 720 pixels a side, as large as the window has room for, beside the file on the side with more room. Tiles in the thumbnail view show it too.
+- Pictures over 1.5 MB (big GIFs, phone photos) have a thumbnail in the list too: a small copy, made the first time the file comes into view and kept on the device. Before, they showed the picture icon. Their preview is still the picture itself.
+- Older uploads stored without an extension (an id like "S3laNrTD9") show their thumbnail, type and size. Roam's storage doesn't give their details, so the first bytes of the file say what it is.
+- An older upload whose own name had a ")" without its "(", such as "Report (6.17.2022).pdf", is read up to its token: it was cut at the ")", so it showed "2022" as its type and no size. A type is never only digits.
 - A file whose name has parentheses in it, such as "Report (1).pdf", is read whole: it was cut at the ")", so its type showed the rest of its name, wrapped over the rows below. The type is only ever a short extension, on one line.
 
 ## 0.1.0

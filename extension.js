@@ -1,6 +1,7 @@
 // src/files.ts
 var PART = "(?:\\([^\\s()}\\]\"'<>`]*\\)|[^\\s)}\\]\"'<>`])+";
-var URL_RE = new RegExp(`https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, "g");
+var HOSTED = "https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/";
+var URL_RE = new RegExp(`${HOSTED}[^\\s?#:\\[\\]{}"'<>\`]+?\\?alt=media&token=[0-9a-fA-F-]{36}|${HOSTED}${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, "g");
 var NEEDLES = { hosted: "firebasestorage.googleapis.com", local: "local-asset://" };
 var LOCAL_SCHEME = "local-asset://";
 var isLocal = (url) => url.startsWith(LOCAL_SCHEME);
@@ -49,7 +50,7 @@ function extOf(key) {
   if (isEncrypted(base)) base = base.slice(0, -4);
   const dot = base.lastIndexOf(".");
   const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
-  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : "";
+  return /^[a-z0-9]{1,8}$/.test(ext) && /[a-z]/.test(ext) ? ext : "";
 }
 var KINDS = {};
 for (const e of ["png", "apng", "jpg", "jpeg", "jpe", "jfif", "pjpeg", "pjp", "gif", "webp", "svg", "bmp", "dib", "avif", "heic", "heif", "heics", "heifs", "hif", "avci", "ico", "cur", "tif", "tiff"]) KINDS[e] = "image";
@@ -62,6 +63,61 @@ function kindOfType(ext, mime) {
   if (k !== "other" || !mime) return k;
   const m = mime.toLowerCase();
   return m.startsWith("image/") ? "image" : m.startsWith("video/") ? "video" : m.startsWith("audio/") ? "audio" : m === "application/pdf" ? "pdf" : "other";
+}
+var EXT_OF_TYPE = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/bmp": "bmp",
+  "image/avif": "avif",
+  "image/svg+xml": "svg",
+  "image/tiff": "tiff",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/x-icon": "ico",
+  "image/vnd.microsoft.icon": "ico",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+  "video/x-matroska": "mkv",
+  "video/ogg": "ogv",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/flac": "flac",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
+  "application/pdf": "pdf",
+  "application/zip": "zip"
+};
+var extOfType = (mime) => EXT_OF_TYPE[(mime ?? "").toLowerCase().split(";")[0].trim()] ?? "";
+function sniffType(b) {
+  const at = (i, ...v) => v.every((x, j) => b[i + j] === x);
+  const str = (i, t) => at(i, ...[...t].map((c) => c.charCodeAt(0)));
+  if (at(0, 255, 216, 255)) return "image/jpeg";
+  if (at(0, 137, 80, 78, 71)) return "image/png";
+  if (str(0, "GIF8")) return "image/gif";
+  if (str(0, "RIFF") && str(8, "WEBP")) return "image/webp";
+  if (str(0, "RIFF") && str(8, "WAVE")) return "audio/wav";
+  if (str(0, "%PDF")) return "application/pdf";
+  if (str(0, "BM")) return "image/bmp";
+  if (at(0, 73, 73, 42, 0) || at(0, 77, 77, 0, 42)) return "image/tiff";
+  if (str(4, "ftyp")) {
+    const brand = String.fromCharCode(...b.slice(8, 12));
+    if (/^(heic|heix|heim|heis|hevc|hevx)$/.test(brand)) return "image/heic";
+    if (/^(mif1|msf1)$/.test(brand)) return "image/heif";
+    if (/^avi[fs]$/.test(brand)) return "image/avif";
+    if (brand === "qt  ") return "video/quicktime";
+    if (/^M4A /.test(brand)) return "audio/mp4";
+    return "video/mp4";
+  }
+  if (at(0, 26, 69, 223, 163)) return "video/webm";
+  if (str(0, "OggS")) return "audio/ogg";
+  if (str(0, "fLaC")) return "audio/flac";
+  if (str(0, "ID3") || b[0] === 255 && (b[1] & 224) === 224) return "audio/mpeg";
+  if (at(0, 80, 75, 3, 4)) return "application/zip";
+  return null;
 }
 var srcOf = (url, port = null) => isLocal(url) ? `http://127.0.0.1:${port || "3333"}/local-asset/${url.slice(LOCAL_SCHEME.length)}` : url;
 var storedName = (key) => key.slice(key.lastIndexOf("/") + 1);
@@ -325,10 +381,29 @@ async function listStored() {
 }
 async function fetchMeta(url, signal) {
   const r = await fetch(url.replace(/[?#].*$/, ""), { signal });
+  if (r.status === 403 && /[?&]token=/.test(url)) return fileHead(url, signal);
   if (r.status === 403 || r.status === 404) return "gone";
   if (!r.ok) return null;
   const m = await r.json();
   return { size: +m.size || 0, created: Date.parse(m.timeCreated) || 0, fileName: m.metadata?.["file-name"] ?? null, type: m.contentType ?? null };
+}
+async function fileHead(url, signal) {
+  const r = await fetch(url, { signal, headers: { Range: "bytes=0-63" } });
+  if (r.status === 403 || r.status === 404) return "gone";
+  if (!r.ok) return null;
+  const total = +(r.headers.get("content-range")?.split("/")[1] ?? "") || (r.status === 200 ? +(r.headers.get("content-length") ?? 0) : 0);
+  const head = new Uint8Array(r.status === 206 ? await r.arrayBuffer() : await firstBytes(r));
+  const given = (r.headers.get("content-type") ?? "").split(";")[0].trim();
+  const type = given && given !== "application/octet-stream" ? given : sniffType(head) ?? (given || null);
+  return { size: total, created: 0, fileName: null, type };
+}
+async function firstBytes(r) {
+  const reader = r.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const c = await reader.read();
+  void reader.cancel().catch(() => {
+  });
+  return c.value ? c.value.buffer.slice(c.value.byteOffset, c.value.byteOffset + Math.min(64, c.value.byteLength)) : new ArrayBuffer(0);
 }
 async function localMeta(src, signal) {
   const r = await fetch(src, { signal });
@@ -591,6 +666,7 @@ var afterPaint = (fn) => {
   setTimeout(run2, 150);
 };
 var OVERSCAN = 8;
+var PREVIEW_MAX = 720;
 var THUMB_MAX = 1.5 * 1024 * 1024;
 var DIALOG_THUMB_MAX = 10 * 1024 * 1024;
 var GRID_THUMB_MAX = 10 * 1024 * 1024;
@@ -646,8 +722,8 @@ var STYLES = `
 .rfm-still{overflow:hidden}
 .rfm-still>img{width:100%;height:100%;object-fit:cover;border-radius:3px;display:block}
 .rfm-preview{padding:6px;line-height:0}
-.rfm-preview-img{max-width:360px;max-height:360px;border-radius:3px;display:block}
-.rfm-preview-video{max-width:480px;background:#000}
+.rfm-preview-img{max-width:var(--rfm-preview-w,720px);max-height:var(--rfm-preview-h,720px);border-radius:3px;display:block}
+.rfm-preview-video{background:#000}
 .rfm-view .rfm-tile{box-sizing:border-box;border-radius:3px}
 .rfm-view .rfm-tile-pic{position:relative;border-radius:3px;overflow:hidden;background:#f5f8fa;display:flex;align-items:center;justify-content:center;color:#8a9ba8;cursor:pointer}
 .rfm-view .rfm-tile-pic img,.rfm-view .rfm-tile-pic video{width:100%;height:100%;object-fit:cover;display:block}
@@ -665,7 +741,7 @@ var STYLES = `
 /* a tile's text: a page, its top in view, the tile's grey round it and the tick box on the grey */
 .rfm-view .rfm-tile-pic .rfm-still-text{box-sizing:border-box;padding:12px 14px 0 38px;align-items:stretch}
 .rfm-view .rfm-tile-pic .rfm-still-text .rfm-text{border-radius:2px 2px 0 0;box-shadow:0 0 0 1px rgba(16,22,26,.1),0 1px 3px rgba(16,22,26,.12)}
-.rfm-preview-text{width:360px;height:auto;max-height:360px;font-size:12px;padding:10px 12px;border-radius:3px;cursor:default}
+.rfm-preview-text{width:min(560px,var(--rfm-preview-w,560px));height:auto;max-height:min(560px,var(--rfm-preview-h,560px));font-size:12px;padding:10px 12px;border-radius:3px;cursor:default}
 .bp3-dark .rfm-text{background:#30404d;color:#bfccd6}
 .rfm-view .rfm-grid-only{display:none}
 .rfm-view.rfm-grid .rfm-grid-only{display:inline-flex}
@@ -756,6 +832,9 @@ function lookOf(r, wanted = () => true) {
   if (!way) return Promise.resolve(false);
   const known = looks.get(r.key);
   if (known !== void 0) return Promise.resolve(known);
+  return stillOf(r, wanted, () => makeLook(r, way));
+}
+function stillOf(r, wanted, make) {
   let p = stillsPending.get(r.key);
   stillsWanted.set(r.key, [...stillsWanted.get(r.key) ?? [], wanted]);
   if (!p) {
@@ -771,7 +850,7 @@ function lookOf(r, wanted = () => true) {
         stillsRunning++;
         try {
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return void 0;
-          const l = await makeLook(r, way);
+          const l = await make();
           looks.set(r.key, l);
           if (l) putStill(r.key, "picture" in l ? l.picture : `text:${l.text}`).catch(() => {
           });
@@ -790,6 +869,56 @@ function lookOf(r, wanted = () => true) {
   return p;
 }
 var videoStillUrl = (r, wanted = () => true) => lookOf(r, wanted).then((l) => l === void 0 ? void 0 : l && "picture" in l ? l.picture : false);
+var PICTURE_STILL_SIDE = 480;
+function decodePicture(url) {
+  return new Promise((done2) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    const t = setTimeout(() => {
+      img.src = "";
+      done2(false);
+    }, STILL_WAIT * 2);
+    img.onerror = () => {
+      clearTimeout(t);
+      done2(false);
+    };
+    img.onload = () => {
+      clearTimeout(t);
+      try {
+        const k = Math.min(1, PICTURE_STILL_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.naturalWidth * k));
+        c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        done2(c.toDataURL("image/webp", 0.8));
+      } catch {
+        done2(false);
+      }
+    };
+    img.src = url;
+  });
+}
+var bigPicture = (r, max) => plainPicture(r) && r.size != null && r.size > max && r.size <= LOOK_MAX;
+function pictureStill(r, wanted) {
+  const known = looks.get(r.key);
+  if (known !== void 0) return Promise.resolve(known);
+  return stillOf(r, wanted, async () => {
+    const s = await decodePicture(srcOfRow(r));
+    return s ? { picture: s } : false;
+  });
+}
+function pictureStillEl(r, cls) {
+  const box = h("span", { class: `${cls} rfm-still` }, icon(KIND_ICON[r.kind]));
+  const show = (l) => {
+    if (l && "picture" in l) box.replaceChildren(h("img", { src: l.picture, alt: "" }));
+  };
+  const ask = () => pictureStill(r, () => box.isConnected).then((l) => l === void 0 && box.isConnected ? ask() : show(l));
+  const known = looks.get(r.key);
+  if (known !== void 0) show(known);
+  else void ask();
+  return box;
+}
 function pictureEl(r, cls, fallback = h("span", { class: "rfm-thumb-icon" }, icon(KIND_ICON[r.kind]))) {
   const img = h("img", { class: cls || null, src: srcOfRow(r), loading: "lazy", decoding: "async", alt: "" });
   img.addEventListener("error", () => {
@@ -809,9 +938,10 @@ function lookEl(r, cls, text = false) {
       box.classList.add("rfm-still-text");
     }
   };
+  const ask = () => lookOf(r, () => box.isConnected).then((l) => l === void 0 && box.isConnected ? ask() : show(l));
   const known = looks.get(r.key);
   if (known !== void 0) show(known);
-  else lookOf(r, () => box.isConnected).then(show);
+  else void ask();
   return box;
 }
 function drop(el) {
@@ -1080,7 +1210,7 @@ var FilesView = class {
       cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key);
       this.updateHeader();
     } });
-    const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, "rfm-thumb") : lookWay(r) ? lookEl(r, "rfm-thumb-icon") : h("span", { class: "rfm-thumb-icon" }, icon(KIND_ICON[r.kind]));
+    const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, "rfm-thumb") : bigPicture(r, THUMB_MAX) ? pictureStillEl(r, "rfm-thumb-icon") : lookWay(r) ? lookEl(r, "rfm-thumb-icon") : h("span", { class: "rfm-thumb-icon" }, icon(KIND_ICON[r.kind]));
     if (previewable(r)) this.previewOn(thumb, r);
     const n = r.uses.length;
     return h(
@@ -1114,7 +1244,7 @@ var FilesView = class {
       this.updateHeader();
     } });
     const open2 = !isEncrypted(r.key) && r.size != null && r.size <= GRID_THUMB_MAX;
-    const pic = plainPicture(r) && open2 ? pictureEl(r, "", icon(KIND_ICON[r.kind])) : r.kind === "video" && previewable(r) ? h("video", { src: srcOfRow(r), preload: "none", playsinline: true }) : lookWay(r) && r.kind !== "video" ? lookEl(r, "rfm-tile-look", true) : icon(KIND_ICON[r.kind]);
+    const pic = plainPicture(r) && open2 ? pictureEl(r, "", icon(KIND_ICON[r.kind])) : bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, "rfm-tile-look") : r.kind === "video" && previewable(r) ? h("video", { src: srcOfRow(r), preload: "none", playsinline: true }) : lookWay(r) && r.kind !== "video" ? lookEl(r, "rfm-tile-look", true) : icon(KIND_ICON[r.kind]);
     if (pic instanceof HTMLVideoElement) videoStillUrl(r, () => pic.isConnected).then((s) => {
       if (s) pic.poster = s;
       else if (s === false) pic.replaceWith(icon(KIND_ICON[r.kind]));
@@ -1131,17 +1261,19 @@ var FilesView = class {
         });
       }
     });
+    const picBox = h(
+      "div",
+      { class: "rfm-tile-pic", style: { height: `${Math.round(this.tileW * 0.75)}px` }, onClick: (e) => {
+        if (!e.target.closest("label, video")) this.actions.openFile(r);
+      } },
+      pic,
+      h("label", { class: `bp3-control bp3-checkbox rfm-tile-check${r.own ? "" : " bp3-disabled"}` }, cb, h("span", { class: "bp3-control-indicator" }))
+    );
+    if (previewable(r) && r.kind !== "video") this.previewOn(picBox, r);
     return h(
       "div",
       { class: "rfm-tile", onPointerenter: arm },
-      h(
-        "div",
-        { class: "rfm-tile-pic", style: { height: `${Math.round(this.tileW * 0.75)}px` }, onClick: (e) => {
-          if (!e.target.closest("label, video")) this.actions.openFile(r);
-        } },
-        pic,
-        h("label", { class: `bp3-control bp3-checkbox rfm-tile-check${r.own ? "" : " bp3-disabled"}` }, cb, h("span", { class: "bp3-control-indicator" }))
-      ),
+      picBox,
       h("a", { class: "rm-pages-title-text rfm-tile-name", onClick: () => this.actions.openFile(r) }, h("strong", {}, r.name)),
       h(
         "div",
@@ -1272,10 +1404,16 @@ var FilesView = class {
   showPreviewOf(el, r, look) {
     const a = el.getBoundingClientRect();
     const video = r.kind === "video";
+    const right = window.innerWidth - a.right - 10 - 8, left = a.left - 10 - 8;
+    const onRight = right >= Math.min(PREVIEW_MAX, left);
+    const w = Math.max(160, Math.min(PREVIEW_MAX, onRight ? right : left) - 12), hgt = Math.max(160, Math.min(PREVIEW_MAX, window.innerHeight - 16) - 12);
     const box = h("div", { class: "bp3-transition-container bp3-popover-enter-done", style: { position: "fixed", left: `${a.right + 10}px`, top: `${a.top}px`, zIndex: "30", visibility: "hidden" } });
+    box.style.setProperty("--rfm-preview-w", `${w}px`);
+    box.style.setProperty("--rfm-preview-h", `${hgt}px`);
     const place = () => {
       const b = box.getBoundingClientRect();
       box.style.top = `${Math.max(8, Math.min(a.top + a.height / 2 - b.height / 2, window.innerHeight - b.height - 8))}px`;
+      if (!onRight) box.style.left = `${Math.max(8, a.left - 10 - b.width)}px`;
       box.style.visibility = "";
     };
     const media = look ?? (video ? h("video", { class: "rfm-preview-img rfm-preview-video", src: srcOfRow(r), autoplay: true, loop: true, playsinline: true, controls: true }) : h("img", { class: "rfm-preview-img", src: srcOfRow(r), alt: "" }));
@@ -1367,6 +1505,7 @@ var FilesView = class {
     let el;
     if (isEncrypted(r.key)) el = iconEl();
     else if (plainPicture(r) && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = pictureEl(r, "rfm-delete-thumb", iconEl());
+    else if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, "rfm-delete-thumb rfm-thumb-icon");
     else if (lookWay(r)) el = lookEl(r, "rfm-delete-thumb rfm-thumb-icon");
     else el = iconEl();
     if (previewable(r)) this.previewOn(el, r);
@@ -1600,6 +1739,7 @@ var App = class {
     if (!m) return;
     r.size = m.size;
     r.mime = m.type;
+    if (!extOf(r.key) && m.type) r.ext = extOfType(m.type);
     r.kind = kindOfType(r.ext, m.type);
     if (m.created) r.added = m.created;
     if (m.fileName && r.name === storedName(r.key)) r.name = m.fileName;

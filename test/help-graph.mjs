@@ -225,6 +225,12 @@ await page.hover('.rfm-view .rm-pages-row:not(.rm-pages-row-header) .rfm-thumb-i
 await page.waitForFunction(() => { const i = document.querySelector('.rfm-preview-img'); return i && i.complete && i.naturalWidth > 0 && i.closest('.bp3-transition-container').style.visibility !== 'hidden'; }, null, { timeout: 30000 })
   .then(() => check('hovering an image\'s icon shows the image', true), () => check('hovering an image\'s icon shows the image', false));
 await page.screenshot({ path: path.join(OUT, '5-hover-preview.png') });
+// the preview is large: up to 720 pixels a side, inside the window
+const big = await page.evaluate(() => { const i = document.querySelector('.rfm-preview-img'), b = i?.getBoundingClientRect(); return b && { w: Math.round(b.width), h: Math.round(b.height), nat: Math.max(i.naturalWidth, i.naturalHeight), inside: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight }; });
+check('the preview is large, up to 720 pixels a side, inside the window', big && Math.max(big.w, big.h) > 500 && Math.max(big.w, big.h) <= 720 && big.inside, JSON.stringify(big));
+// a picture over 1.5 MB gets a small copy for its thumbnail, made once and kept on the device
+await page.waitForFunction(() => document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header) .rfm-still img')?.src.startsWith('data:image/webp'), null, { timeout: 30000 })
+  .then(() => check('the largest picture\'s thumbnail is a small copy of it', true), () => check('the largest picture\'s thumbnail is a small copy of it', false));
 await page.mouse.move(700, 60);
 await page.waitForTimeout(300);
 check('the preview goes away with the pointer', await page.evaluate(() => !document.querySelector('.rfm-preview-img')));
@@ -513,6 +519,66 @@ check('after unload nothing opens the extension\'s database again', await page.e
   check('a name with periods, spaces and parentheses is read whole, its type the extension, on one line',
     odd.length === 3 && odd.every((r) => want[r.name] === r.type && r.oneLine), JSON.stringify(odd));
   await page.screenshot({ path: path.join(OUT, 'odd-names.png') });
+}
+
+// Big GIFs (over 1.5 MB) show small copies in the list, and the preview in the thumbnail view opens on
+// the side with room, at its large size
+{
+  await page.fill('.rfm-view .search-input', 'gif');
+  await page.click('.rfm-view [data-col="size"] .sort-button.desc');
+  await page.waitForFunction(() => [...document.querySelectorAll('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')].slice(0, 6).every((r) => r.querySelector('.rfm-still img')?.naturalWidth), null, { timeout: 120000 }).catch(() => {});
+  const gifs = await page.evaluate(() => [...document.querySelectorAll('.rfm-view .rm-pages-row:not(.rm-pages-row-header)')].slice(0, 8).map((r) => ({ size: r.querySelector('.rfm-col-size').textContent, copy: !!r.querySelector('.rfm-still img[src^="data:image/webp"]') })));
+  check('GIFs over 1.5 MB show a small copy in the list', gifs.length >= 6 && gifs.slice(0, 6).every((g) => g.copy), JSON.stringify(gifs));
+  const kept = await page.evaluate(() => new Promise((done) => { const r = indexedDB.open('roam-file-manager'); r.onsuccess = () => { const q = r.result.transaction('meta').objectStore('meta').getAllKeys(); q.onsuccess = () => done(q.result.filter((k) => String(k).startsWith('still|') && /\.gif$/i.test(String(k))).length); }; }));
+  check('the small copies are kept on the device', kept >= 6, `${kept} GIF copies kept`);
+  await page.screenshot({ path: path.join(OUT, 'big-gifs.png') });
+  await page.click('.rfm-view .rfm-grid-button');
+  await page.waitForSelector('.rfm-view .rfm-tile');
+  await page.waitForTimeout(3000);
+  // the last tile of the first line: no room on its right, so the preview opens on its left
+  const lastTile = await page.evaluate(() => { const t = [...document.querySelectorAll('.rfm-view .rfm-tile')].filter((e) => e.style.top === '0px').pop(); const b = t.querySelector('.rfm-tile-pic').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, b.left]; });
+  await page.mouse.move(lastTile[0], lastTile[1]);
+  await page.waitForFunction(() => { const i = document.querySelector('.rfm-preview-img'); return i && i.complete && i.naturalWidth > 0 && i.closest('.bp3-transition-container').style.visibility !== 'hidden'; }, null, { timeout: 30000 }).catch(() => {});
+  const side = await page.evaluate(() => { const b = document.querySelector('.rfm-preview-img')?.getBoundingClientRect(); return b && { left: Math.round(b.left), right: Math.round(b.right), w: Math.round(b.width) }; });
+  check('in the thumbnail view the preview opens beside the tile, on the side with room', side && side.right <= lastTile[2] && side.left >= 0 && side.w > 400, JSON.stringify(side));
+  await page.screenshot({ path: path.join(OUT, 'grid-preview.png') });
+  await page.mouse.move(700, 60);
+  await page.click('.rfm-view .rfm-grid-button');
+  await page.fill('.rfm-view .search-input', '');
+}
+
+// An older upload stored as "<id>" alone, no extension: storage keeps its metadata to itself (403) but gives
+// the file with its token, as application/octet-stream (measured 2026-12-05). Made up here from one of the
+// help graph's pictures, the answers as storage gives them: the first bytes tell its type.
+{
+  const fake = 'imgs%2Fapp%2Fhelp%2FrfmNoExt01';
+  const png = await (await fetch('https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/imgs%2Fapp%2Fhelp%2FEF_GYhClkb.png?alt=media')).arrayBuffer();
+  await page.route(`**/o/${fake}*`, (route) => {
+    const u = route.request().url();
+    if (!u.includes('alt=media')) return route.fulfill({ status: 403, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"error":{"code":403,"message":"Permission denied."}}' });
+    const range = route.request().headers().range?.match(/bytes=(\d+)-(\d+)/);
+    const headers = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Content-Length, Content-Range, Content-Type', 'content-type': 'application/octet-stream' };
+    if (range) { const [a, b] = [+range[1], Math.min(+range[2], png.byteLength - 1)]; return route.fulfill({ status: 206, headers: { ...headers, 'content-range': `bytes ${a}-${b}/${png.byteLength}` }, body: Buffer.from(png.slice(a, b + 1)) }); }
+    return route.fulfill({ status: 200, headers, body: Buffer.from(png) });
+  });
+  await page.evaluate(async (fake) => {
+    const api = window.roamAlphaAPI;
+    const uid = api.util.generateUID();
+    await api.data.page.create({ page: { title: 'rfm no extension', uid } });
+    await api.data.block.create({ location: { 'parent-uid': uid, order: 0 }, block: { string: `![photo](https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/${fake}?alt=media&token=00000000-0000-0000-0000-000000000000)` } });
+  }, fake);
+  // the list is read again when it is opened
+  await page.click('.rm-left-sidebar__all-pages');
+  await page.click('.rm-left-sidebar__files');
+  await page.waitForSelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)', { timeout: 30000 });
+  await page.fill('.rfm-view .search-input', 'rfmNoExt01');
+  await page.waitForFunction(() => document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header) img.rfm-thumb')?.naturalWidth > 0, null, { timeout: 30000 }).catch(() => {});
+  const noExt = await page.evaluate(() => { const r = document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)'); return r && { type: r.querySelector('.rfm-col-type').textContent, size: r.querySelector('.rfm-col-size').textContent, thumb: (r.querySelector('img.rfm-thumb')?.naturalWidth ?? 0) > 0 }; });
+  check('a file stored without an extension gets its type from its first bytes, its size and its thumbnail', noExt && noExt.type === 'PNG' && /KB/.test(noExt.size) && noExt.thumb, JSON.stringify(noExt));
+  await page.hover('.rfm-view .rm-pages-row:not(.rm-pages-row-header) img.rfm-thumb');
+  await page.waitForFunction(() => document.querySelector('.rfm-preview-img')?.naturalWidth > 0, null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(OUT, 'no-extension.png') });
 }
 
 await browser.close();

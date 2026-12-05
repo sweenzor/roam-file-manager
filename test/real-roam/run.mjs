@@ -281,12 +281,26 @@ try {
         const md = await api.file.upload({ file: new File([bytes], s.name), toast: { hide: true } });
         out[s.name] = md.match(/https:\/\/firebasestorage[^\s)}]+/)[0];
       }
+      // a picture over 1.5 MB, drawn here (colour bands with grain, so it stays large as a PNG): its list thumbnail is a small copy
+      const c = document.createElement('canvas'); c.width = 1400; c.height = 1000;
+      const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 1400, 1000);
+      grad.addColorStop(0, '#f4a259'); grad.addColorStop(0.5, '#5b8e7d'); grad.addColorStop(1, '#264653');
+      g.fillStyle = grad; g.fillRect(0, 0, 1400, 1000);
+      const px = g.getImageData(0, 0, 1400, 1000);
+      for (let i = 0; i < px.data.length; i += 4) { const n = (Math.random() - 0.5) * 60; px.data[i] += n; px.data[i + 1] += n; px.data[i + 2] += n; }
+      g.putImageData(px, 0, 0);
+      const big = await new Promise((done) => c.toBlob(done, 'image/png'));
+      const bigName = samples[0].name.replace(/[^-]+$/, 'big-picture.png');
+      out[bigName] = (await api.file.upload({ file: new File([big], bigName, { type: 'image/png' }), toast: { hide: true } })).match(/https:\/\/firebasestorage[^\s)}]+/)[0];
+      out.__bigSize = big.size;
       // for the record: what Roam itself does with a HEIC photo in a block
       const heic = Object.keys(out).find((n) => n.endsWith('.heic'));
       const uid = api.util.generateUID();
       await api.data.block.create({ location: { 'parent-uid': pageUid, order: 'last' }, block: { uid, string: `![](${out[heic]})` } });
       return { urls: out, heicBlock: uid };
     }, [samples, pageUid]);
+    const bigSize = up.urls.__bigSize; delete up.urls.__bigSize;
+    log('big picture', bigSize, 'bytes');
     for (const [n, u] of Object.entries(up.urls)) urls[`look ${n}`] = u;
     // Files lists what the graph stores as it opens: opened again, it has the samples
     await closeAllFiles();
@@ -297,7 +311,7 @@ try {
       const pic = t.querySelector('.rfm-tile-pic'), img = pic.querySelector('img'), text = pic.querySelector('.rfm-text');
       return [t.querySelector('.rfm-tile-name')?.textContent ?? '', img ? (img.complete && img.naturalWidth ? 'picture' : 'loading') : text ? `text:${text.textContent.slice(0, 30)}` : 'icon'];
     })));
-    await waitFor('a look on every sample tile', async () => { const l = await looks(); return Object.keys(l).length === samples.length && Object.values(l).every((v) => v !== 'icon' && v !== 'loading'); }, 60000).catch(() => {});
+    await waitFor('a look on every sample tile', async () => { const l = await looks(); return Object.keys(l).length === samples.length + 1 && Object.values(l).every((v) => v !== 'icon' && v !== 'loading'); }, 60000).catch(() => {});
     const l = await looks();
     log('looks', JSON.stringify(l));
     const look = (end) => Object.entries(l).find(([n]) => n.endsWith(end))?.[1] ?? 'missing';
@@ -323,6 +337,13 @@ try {
     await shot('look-preview-heic');
     check('hovering a json row shows more of its lines', await hoverPreview('budget.json'));
     await shot('look-preview-json');
+    // a picture over 1.5 MB: a small copy in its row, the picture itself, large, in its preview
+    await waitFor('the big picture\'s small copy', () => evalIn(() => !!document.querySelector('.rfm-view .rm-pages-row .rfm-still img[src^="data:image/webp"]')), 30000).then(
+      () => check('a picture over 1.5 MB shows a small copy of itself in the list', bigSize > 1.5 * 1024 * 1024, `${bigSize} bytes`), () => check('a picture over 1.5 MB shows a small copy of itself in the list', false, `${bigSize} bytes`));
+    check('hovering it shows the picture itself', await hoverPreview('big-picture.png'));
+    const bigPreview = await evalIn(() => { const i = document.querySelector('.rfm-preview img'), b = i?.getBoundingClientRect(); return b && { w: Math.round(b.width), h: Math.round(b.height), src: i.src.slice(0, 5), inside: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight }; });
+    check('the preview is large, up to 720 pixels a side, inside the window', bigPreview && bigPreview.src === 'https' && Math.max(bigPreview.w, bigPreview.h) > 500 && Math.max(bigPreview.w, bigPreview.h) <= 720 && bigPreview.inside, JSON.stringify(bigPreview));
+    await shot('big-picture-preview');
     await roam.page.mouse.move(5, 5);
     // for the record: Roam's own block with the HEIC in it
     await evalIn((uid) => window.roamAlphaAPI.ui.mainWindow.openBlock({ block: { uid } }), up.heicBlock);

@@ -33,7 +33,10 @@ export interface FileEntry {
 // ("<id>. Client Package (1).pdf"), so a pair of parentheses belongs to the address; a ")" without
 // its "(" ends it, as in ![](url).
 const PART = "(?:\\([^\\s()}\\]\"'<>`]*\\)|[^\\s)}\\]\"'<>`])+";
-const URL_RE = new RegExp(`https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, 'g');
+// A hosted address as Roam writes it ends in ?alt=media&token=<uuid>: everything up to that is the address,
+// also a ")" without its "(" from an older upload's own name ("<id>.17.2022).pdf"). Without a token, PART.
+const HOSTED = 'https://firebasestorage\\.googleapis\\.com/v0/b/[^/\\s]+/o/';
+const URL_RE = new RegExp(`${HOSTED}[^\\s?#:\\[\\]{}"'<>\`]+?\\?alt=media&token=[0-9a-fA-F-]{36}|${HOSTED}${PART}|local-asset://[^/\\s()}\\]"'<>\`]+/${PART}`, 'g');
 
 /** What a block holds when it has an upload in it: the part of the address every upload of that kind has. */
 export const NEEDLES = { hosted: 'firebasestorage.googleapis.com', local: 'local-asset://' } as const;
@@ -92,8 +95,8 @@ export function extOf(key: string): string {
   if (isEncrypted(base)) base = base.slice(0, -4);
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
-  // "<id>.2 (1" or "<id>.17.2022 Overview" has no extension: only letters and digits, up to 8, count as one
-  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : '';
+  // "<id>.2 (1", "<id>.17.2022 Overview" or "<id>.17.2022" has no extension: letters and digits, up to 8, at least one letter
+  return /^[a-z0-9]{1,8}$/.test(ext) && /[a-z]/.test(ext) ? ext : '';
 }
 
 const KINDS: Record<string, Kind> = {};
@@ -110,6 +113,45 @@ export function kindOfType(ext: string, mime: string | null | undefined): Kind {
   if (k !== 'other' || !mime) return k;
   const m = mime.toLowerCase();
   return m.startsWith('image/') ? 'image' : m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : m === 'application/pdf' ? 'pdf' : 'other';
+}
+
+/** An extension for a file stored without one (older uploads are, as "<id>"), from its type: it is what the Type column shows. */
+const EXT_OF_TYPE: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/avif': 'avif',
+  'image/svg+xml': 'svg', 'image/tiff': 'tiff', 'image/heic': 'heic', 'image/heif': 'heif', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-matroska': 'mkv', 'video/ogg': 'ogv',
+  'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
+  'application/pdf': 'pdf', 'application/zip': 'zip',
+};
+export const extOfType = (mime: string | null | undefined) => EXT_OF_TYPE[(mime ?? '').toLowerCase().split(';')[0].trim()] ?? '';
+
+/** The type of a file from its first bytes, for a file storage gives no type (application/octet-stream). null when they say nothing known. */
+export function sniffType(b: Uint8Array): string | null {
+  const at = (i: number, ...v: number[]) => v.every((x, j) => b[i + j] === x);
+  const str = (i: number, t: string) => at(i, ...[...t].map((c) => c.charCodeAt(0)));
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (str(0, 'GIF8')) return 'image/gif';
+  if (str(0, 'RIFF') && str(8, 'WEBP')) return 'image/webp';
+  if (str(0, 'RIFF') && str(8, 'WAVE')) return 'audio/wav';
+  if (str(0, '%PDF')) return 'application/pdf';
+  if (str(0, 'BM')) return 'image/bmp';
+  if (at(0, 0x49, 0x49, 0x2a, 0x00) || at(0, 0x4d, 0x4d, 0x00, 0x2a)) return 'image/tiff';
+  if (str(4, 'ftyp')) {
+    const brand = String.fromCharCode(...b.slice(8, 12));
+    if (/^(heic|heix|heim|heis|hevc|hevx)$/.test(brand)) return 'image/heic';
+    if (/^(mif1|msf1)$/.test(brand)) return 'image/heif';
+    if (/^avi[fs]$/.test(brand)) return 'image/avif';
+    if (brand === 'qt  ') return 'video/quicktime';
+    if (/^M4A /.test(brand)) return 'audio/mp4';
+    return 'video/mp4';
+  }
+  if (at(0, 0x1a, 0x45, 0xdf, 0xa3)) return 'video/webm';
+  if (str(0, 'OggS')) return 'audio/ogg';
+  if (str(0, 'fLaC')) return 'audio/flac';
+  if (str(0, 'ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
+  if (at(0, 0x50, 0x4b, 0x03, 0x04)) return 'application/zip';
+  return null;
 }
 
 /** The address a picture or video is drawn from. Roam's desktop app serves a local graph's files at
