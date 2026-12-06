@@ -24,6 +24,7 @@ node test/help-graph.mjs    # built extension in Roam's public help graph, headl
 - Run the Screenshots workflow on the release branch before the release, so the pictures show the build being released. Its commits get no checks, so the last commit of a release must not be the workflow's.
 - README image links are absolute and pinned to a commit (Roam Depot shows the README).
 - `first-open.png` (progress box on the first open) is only retaken when a box shows: since `file.list` gives every size, a Roam that has it fetches nothing on the first open (measured in the Screenshots run of 2026-12-05), so the picture stays the one from before.
+- The test graph collects leftovers (every Real Roam run left the picture Roam stores for its PDF highlight, `fm-ci-paper-<run>-….png`; 34 of them crowded the 0.2.0 pictures). Real Roam's clean-up deletes every `fm-ci-` file in `file.list`; Screenshots and Demo GIF also delete earlier runs' demo and sample files that no block holds, before uploading their own.
 - The README opens with `docs/images/demo.gif`, recorded by the Demo GIF workflow (`test/real-roam/demo-gif.mjs`, run by hand like Screenshots; it re-pins the link). Re-record it when a release changes what it shows.
 
 ## Architecture
