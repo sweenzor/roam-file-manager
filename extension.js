@@ -509,8 +509,52 @@ function stopDecoders() {
   for (const done2 of waiting.values()) done2(null);
   waiting.clear();
 }
+var PAGE_W = 1200;
+var PAGE_H = 900;
+async function drawPage(doc, side) {
+  const d = doc.cloneNode(true);
+  d.querySelectorAll("script, noscript, template, iframe, frame, object, embed, base").forEach((e) => e.remove());
+  d.documentElement.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  const page = new XMLSerializer().serializeToString(d.documentElement);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}"><foreignObject width="100%" height="100%">${page}</foreignObject></svg>`;
+  const img = new Image(PAGE_W, PAGE_H);
+  const ok = await new Promise((done2) => {
+    img.onload = () => done2(true);
+    img.onerror = () => done2(false);
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  });
+  if (!ok) return false;
+  const k = side / PAGE_W;
+  const c = document.createElement("canvas");
+  c.width = side;
+  c.height = Math.round(PAGE_H * k);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  let plain = true;
+  for (let i = 4; i < px.length && plain; i += 4 * 97) plain = px[i] === px[0] && px[i + 1] === px[1] && px[i + 2] === px[2];
+  return plain ? false : c.toDataURL("image/webp", 0.8);
+}
+async function htmlLook(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    const picture = await drawPage(doc, STILL_SIDE.pdf).catch(() => false);
+    if (picture) return { picture };
+    const text = docText(doc).split("\n", TEXT_LINES).map((l) => l.slice(0, 400)).join("\n");
+    return text.trim() ? { text } : false;
+  } catch (e) {
+    console.warn("[roam-file-manager] no look for", url.slice(0, 120), e);
+    return false;
+  }
+}
 function htmlText(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  return docText(new DOMParser().parseFromString(html, "text/html"));
+}
+function docText(doc) {
   doc.querySelectorAll("script, style, noscript, template, head").forEach((e) => e.remove());
   doc.querySelectorAll("br").forEach((e) => e.replaceWith("\n"));
   doc.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, section, article, header, footer, table").forEach((e) => e.append("\n"));
@@ -764,7 +808,8 @@ function lookWay(r) {
   const w = stillWay(r);
   if (w) return w;
   if (ZIP_DOC_EXTS.has(r.ext)) return "zip";
-  if (isText(r) || r.ext === "html" || r.ext === "htm") return "text";
+  if (r.ext === "html" || r.ext === "htm" || !r.ext && /^text\/html\b/i.test(r.mime ?? "")) return "html";
+  if (isText(r)) return "text";
   return null;
 }
 var plainPicture = (r) => r.kind === "image" && !isEncrypted(r.key) && !lookWay(r);
@@ -819,6 +864,7 @@ async function makeLook(r, way) {
     const s2 = await decodeStill(src);
     return s2 ? { picture: s2 } : false;
   }
+  if (way === "html") return htmlLook(src);
   if (way === "text") {
     const t = await textHead(src, r.ext, r.size);
     return t === false ? false : { text: t };
@@ -841,7 +887,7 @@ function stillOf(r, wanted, make) {
     p = (async () => {
       try {
         const saved = await getStill(r.key).catch(() => void 0);
-        if (saved) {
+        if (saved && !(saved.startsWith("text:") && !saved.slice(5).trim())) {
           const l = lookOfStored(saved);
           looks.set(r.key, l);
           return l;
@@ -932,7 +978,7 @@ function lookEl(r, cls, text = false) {
   const box = h("span", { class: `${cls} rfm-still` }, icon(KIND_ICON[r.kind]));
   if (!lookWay(r)) return box;
   const show = (l) => {
-    if (l && "picture" in l) box.replaceChildren(h("img", { src: l.picture, alt: "", class: lookWay(r) === "pdf" || lookWay(r) === "zip" ? "rfm-page" : null }));
+    if (l && "picture" in l) box.replaceChildren(h("img", { src: l.picture, alt: "", class: ["pdf", "zip", "html"].includes(lookWay(r) ?? "") ? "rfm-page" : null }));
     else if (l && text) {
       box.replaceChildren(textEl(r, l.text));
       box.classList.add("rfm-still-text");

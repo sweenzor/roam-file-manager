@@ -102,7 +102,8 @@ Files your browser can't show by itself get a picture too, and hovering shows it
 | **iPhone photos** (HEIC, HEIF) and **TIFF** | The photo. |
 | **PDF** | Its first page, drawn with the same PDF reader Roam uses. |
 | **Word, Excel, PowerPoint, OpenDocument, Pages, Numbers, Keynote** | The picture of the first page the app saved in the file, if it saved one; otherwise the first lines of text, or the first rows of the first sheet. |
-| **Text** (txt, md, csv, tsv, json, html, code, ...) | The first lines. JSON is laid out, and a web page shows its words: nothing in it runs. |
+| **Web pages** (html, such as pages saved with SingleFile) | The top of the page, as your browser draws it. Nothing in it runs and nothing is loaded from the web. A page that needs its scripts to show anything shows its words. |
+| **Text** (txt, md, csv, tsv, json, code, ...) | The first lines. JSON is laid out. |
 
 ![Thumbnails of a HEIC photo, a TIFF, a PDF, Word and Excel files and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/looks.png)
 

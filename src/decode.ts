@@ -98,9 +98,54 @@ export function stopDecoders() {
   waiting.clear();
 }
 
+// ---------- a web page: the page itself, drawn as a picture ----------
+// A saved web page (SingleFile and the like: one HTML file of several MB, its pictures, fonts and styles inside it)
+// is drawn as the browser would show it, at a window's width: the page goes into an SVG <foreignObject> drawn as an
+// image. An SVG image runs no script and loads nothing from anywhere (what isn't inside the file is left out), and a
+// data: URL keeps the canvas readable. Its top is the still. A page that draws as one plain colour (one that
+// needs its scripts to show anything) shows its words instead.
+const PAGE_W = 1200, PAGE_H = 900;
+async function drawPage(doc: Document, side: number): Promise<string | false> {
+  const d = doc.cloneNode(true) as Document;
+  d.querySelectorAll('script, noscript, template, iframe, frame, object, embed, base').forEach((e) => e.remove());
+  d.documentElement.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+  const page = new XMLSerializer().serializeToString(d.documentElement);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}"><foreignObject width="100%" height="100%">${page}</foreignObject></svg>`;
+  const img = new Image(PAGE_W, PAGE_H);
+  const ok = await new Promise<boolean>((done) => { img.onload = () => done(true); img.onerror = () => done(false); img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`; });
+  if (!ok) return false;
+  const k = side / PAGE_W;
+  const c = document.createElement('canvas');
+  c.width = side; c.height = Math.round(PAGE_H * k);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  // one colour all over: nothing to see
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  let plain = true;
+  for (let i = 4; i < px.length && plain; i += 4 * 97) plain = px[i] === px[0] && px[i + 1] === px[1] && px[i + 2] === px[2];
+  return plain ? false : c.toDataURL('image/webp', 0.8);
+}
+
+/** A web page's look: the page drawn as a picture, else its words. Read whole: a saved page keeps its words after
+ *  megabytes of styles and pictures. */
+export async function htmlLook(url: string): Promise<{ picture: string } | { text: string } | false> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const picture = await drawPage(doc, STILL_SIDE.pdf).catch(() => false as const);
+    if (picture) return { picture };
+    const text = docText(doc).split('\n', TEXT_LINES).map((l) => l.slice(0, 400)).join('\n');
+    return text.trim() ? { text } : false;
+  } catch (e) { console.warn('[roam-file-manager] no look for', url.slice(0, 120), e); return false; }
+}
+
 // ---------- text: the first lines ----------
 function htmlText(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return docText(new DOMParser().parseFromString(html, 'text/html'));
+}
+function docText(doc: Document): string {
   doc.querySelectorAll('script, style, noscript, template, head').forEach((e) => e.remove());
   doc.querySelectorAll('br').forEach((e) => e.replaceWith('\n'));
   doc.querySelectorAll('p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, section, article, header, footer, table').forEach((e) => e.append('\n'));

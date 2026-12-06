@@ -589,6 +589,36 @@ check('after unload nothing opens the extension\'s database again', await page.e
   await page.screenshot({ path: path.join(OUT, 'no-extension.png') });
 }
 
+// A web page of 20 KB whose words come after 19 KB of styles (as a saved page's do, by megabytes): its look is
+// the page itself, drawn as a picture, with nothing in it run. Made up (the real-Roam samples' paint guide),
+// served where a help-graph upload would be.
+{
+  const fake = 'imgs%2Fapp%2Fhelp%2FrfmPage0001.html';
+  const html = fs.readFileSync(new URL('./real-roam/samples/paint-guide.html', import.meta.url));
+  await page.route(`**/o/${fake}*`, (route) => route.request().url().includes('alt=media')
+    ? route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html' }, body: html })
+    : route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify({ size: String(html.length), contentType: 'text/html', timeCreated: new Date().toISOString(), metadata: { 'file-name': 'paint-guide.html' } }) }));
+  await page.evaluate(async (fake) => {
+    const api = window.roamAlphaAPI;
+    const uid = api.util.generateUID();
+    await api.data.page.create({ page: { title: 'rfm web page', uid } });
+    await api.data.block.create({ location: { 'parent-uid': uid, order: 0 }, block: { string: `https://firebasestorage.googleapis.com/v0/b/firescript-577a2.appspot.com/o/${fake}?alt=media&token=00000000-0000-0000-0000-000000000000` } });
+  }, fake);
+  await page.click('.rm-left-sidebar__all-pages');
+  await page.click('.rm-left-sidebar__files');
+  await page.waitForSelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)', { timeout: 30000 });
+  await page.fill('.rfm-view .search-input', 'rfm web page');
+  await page.waitForFunction(() => document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header) .rfm-still img')?.naturalWidth > 0, null, { timeout: 30000 }).catch(() => {});
+  const row = await page.evaluate(() => { const r = document.querySelector('.rfm-view .rm-pages-row:not(.rm-pages-row-header)'); const i = r?.querySelector('.rfm-still img'); return r && { type: r.querySelector('.rfm-col-type').textContent, picture: !!i?.naturalWidth && i.src.startsWith('data:image/webp') }; });
+  check('a web page past its first 8 KB of styles shows the page itself as its thumbnail', row && row.type === 'HTML' && row.picture, JSON.stringify(row));
+  await page.hover('.rfm-view .rm-pages-row:not(.rm-pages-row-header) .rfm-still');
+  await page.waitForFunction(() => document.querySelector('.rfm-preview img')?.naturalWidth > 0, null, { timeout: 15000 }).catch(() => {});
+  const pv = await page.evaluate(() => { const i = document.querySelector('.rfm-preview img'); return i ? Math.round(i.getBoundingClientRect().width) : 0; });
+  check('and the page larger when hovered, its script not run', pv > 500 && !(await page.evaluate(() => !!document.querySelector('.bp3-dialog, [role=alertdialog]'))), `${pv} px wide`);
+  await page.screenshot({ path: path.join(OUT, 'web-page.png') });
+  await page.mouse.move(700, 60);
+}
+
 await browser.close();
 const failed = checks.filter((c) => !c.ok);
 console.log(failed.length ? `${failed.length} of ${checks.length} checks FAILED` : `all ${checks.length} checks passed`);
