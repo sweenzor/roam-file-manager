@@ -22,9 +22,10 @@ Nothing in your graph is changed, and nothing is deleted unless you confirm it.
 
 ![The Files list in Roam: twelve uploaded files with their type, size, mentions and the date they were added](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/files.png)
 
-The first time the list opens it fetches each file's size, upload date and name from Roam's file
-storage. On a graph with many files that takes a few seconds (about 75 files a second). A progress bar
-in the middle of the list shows how far it has got, and the list waits, dimmed, until every size is in.
+Roam gives each file's size, upload date and name with the list of the graph's files, so the list opens
+at once. Where Roam can't list them (older desktop apps, a local graph in the browser), the first open
+fetches them from Roam's file storage, about 75 files a second. A progress bar in the middle of the list
+then shows how far it has got, and the list waits, dimmed, until every size is in.
 
 ![The list just after it was opened for the first time: dimmed, with a progress bar in the middle and some sizes still to come](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/first-open.png)
 
@@ -105,7 +106,11 @@ Files your browser can't show by itself get a picture too, and hovering shows it
 | **Web pages** (html, such as pages saved with SingleFile) | The top of the page, as your browser draws it. Nothing in it runs and nothing is loaded from the web. A page that needs its scripts to show anything shows its words. |
 | **Text** (txt, md, csv, tsv, json, code, ...) | The first lines. JSON is laid out. |
 
-![Thumbnails of a HEIC photo, a TIFF, a PDF, Word and Excel files and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/looks.png)
+Older uploads saved without an extension get their type, size and picture from their first bytes. Pictures
+over 1.5 MB, such as big GIFs and phone photos, get a small copy for their thumbnail, made the first time
+they come into view and kept on your device; hovering still shows the picture itself.
+
+![Thumbnails of a HEIC photo, a TIFF, a PDF, Word, Excel and PowerPoint files, a web page and text files](https://raw.githubusercontent.com/sweenzor/roam-file-manager/62e20fb411a447601d81310d9e9a92f049d18d42/docs/images/looks.png)
 
 ## Mentions
 

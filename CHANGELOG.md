@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Unused lists every file the graph stores that no block holds, also files whose block was gone before File Manager was installed (Roam's new `roamAlphaAPI.file.list`). Sizes, dates and names of the graph's files come from the same list, so a first open fetches far less.
 - Pictures for files the browser can't show by itself, in the thumbnails, the list and the hover preview: iPhone photos (HEIC, HEIF) and TIFF, decoded in the extension (libheif and UTIF, in a worker that starts only when needed); a PDF's first page, drawn with the pdf.js Roam ships; Word, Excel, PowerPoint, OpenDocument and Apple iWork files show the picture they saved of themselves, or their first lines; text files (txt, md, csv, tsv, json, html, code) show their first lines.

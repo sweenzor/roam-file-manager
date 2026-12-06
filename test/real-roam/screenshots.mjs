@@ -289,11 +289,11 @@ async function main() {
   await waitFor('the video\'s still in its tile', () => evalIn((v) => !!document.querySelector(`${v} .rfm-tile video[poster]`), VIEW), 30000);
   await parkMouse();
   await snap('thumbnails', await boxOf(`${VIEW} .rm-pages-toolbar, ${VIEW} .rfm-tile`, 12));
-  // Files the browser can't show by itself: a HEIC photo, a TIFF, a PDF's first page, Office files, text.
+  // Files the browser can't show by itself: a HEIC photo, a TIFF, a PDF's first page, Office files, a web page, text.
   // The made-up files of samples/ (see its README), uploaded for this picture and deleted right after.
   {
     const dir = path.join(import.meta.dirname, 'samples');
-    const pick = ['meadow.heic', 'tile-order.pdf', 'brief-with-thumbnail.docx', 'quotes.xlsx', 'notes.md', 'budget.json', 'kitchen-plan.pptx', 'meadow.tif', 'cabinet-sizes.csv', 'shopping-list.txt'];
+    const pick = ['meadow.heic', 'tile-order.pdf', 'brief-with-thumbnail.docx', 'quotes.xlsx', 'notes.md', 'budget.json', 'kitchen-plan.pptx', 'meadow.tif', 'paint-guide.html', 'cabinet-sizes.csv', 'shopping-list.txt'];
     const samples = pick.map((f) => ({ name: f, b64: fs.readFileSync(path.join(dir, f)).toString('base64') }));
     const looked = await evalIn(async (samples) => {
       const out = [];
