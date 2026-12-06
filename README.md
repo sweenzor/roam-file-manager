@@ -4,7 +4,7 @@
 
 See, sort and clean up the files uploaded to your Roam graph.
 
-![File Manager in Roam: the Files list, a picture shown larger, sorting, search, mentions in the right sidebar, unused files, the delete confirmation and the thumbnail view](https://raw.githubusercontent.com/sweenzor/roam-file-manager/16db5cb60f2a4a70626036977770cf91d24e228e/docs/images/demo.gif)
+![File Manager in Roam: the Files list, a picture shown larger, sorting, search, mentions in the right sidebar, unused files, the delete confirmation and the thumbnail view](https://raw.githubusercontent.com/sweenzor/roam-file-manager/8cdeeddb584ad8c35d8062edb1bad0b725743e1f/docs/images/demo.gif)
 
 </div>
 
