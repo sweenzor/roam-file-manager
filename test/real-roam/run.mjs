@@ -328,7 +328,7 @@ try {
     check('a Word document shows the picture it saved of itself', look('brief-with-thumbnail.docx') === 'picture', look('brief-with-thumbnail.docx'));
     check('Word, PowerPoint and Excel files without a saved picture show their first lines', look('joinery-brief.docx').startsWith('text:Joinery brief') && look('kitchen-plan.pptx').startsWith('text:Kitchen plan') && look('quotes.xlsx').startsWith('text:Item\tSupplier'), [look('joinery-brief.docx'), look('kitchen-plan.pptx'), look('quotes.xlsx')].join(' | '));
     check('txt, md, csv, tsv and json show their first lines; json laid out', ['shopping-list.txt', 'notes.md', 'cabinet-sizes.csv', 'cabinet-sizes.tsv'].every((f) => look(f).startsWith('text:') && look(f).length > 10) && look('budget.json').startsWith('text:{\n  "room"'), ['shopping-list.txt', 'notes.md', 'cabinet-sizes.csv', 'cabinet-sizes.tsv', 'budget.json'].map(look).join(' | '));
-    check('a web page shows its words, no markup and no script run', look('paint-guide.html').startsWith('text:Painting cabinets') && !(await evalIn(() => !!document.querySelector('.bp3-dialog, [role=alertdialog]'))), look('paint-guide.html'));
+    check('a web page shows the page itself, past its first 8 KB of styles, and runs no script', look('paint-guide.html') === 'picture' && !(await evalIn(() => !!document.querySelector('.bp3-dialog, [role=alertdialog]'))), look('paint-guide.html'));
     await shot('looks');
     // the larger preview on a list row
     await roam.page.click(`${VIEW} .rfm-grid-button`);

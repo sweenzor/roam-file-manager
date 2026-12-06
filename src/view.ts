@@ -4,7 +4,7 @@
 // with thousands of files scrolls as fast as one with ten.
 import { h, icon } from './dom.ts';
 import { getStill, putStill } from './store.ts';
-import { decodeStillOf, isText, stillWay, textHead, zipDocLook, ZIP_DOC_EXTS } from './decode.ts';
+import { decodeStillOf, htmlLook, isText, stillWay, textHead, zipDocLook, ZIP_DOC_EXTS } from './decode.ts';
 import { countText, compare, formatSize, inUseWarning, isEncrypted, srcOf, type Kind, type Row, type SortKey } from './files.ts';
 
 /** The address a file is drawn from: its own, or for a local graph's file, where Roam's desktop app serves it
@@ -133,7 +133,7 @@ export function pagesOf(r: Row): string[] {
 // A picture the browser draws by itself is shown as it is. Every other file that can be shown gets a "look":
 // a picture made once on this device (a video's first frame, a HEIC/TIFF photo, a PDF's first page, the
 // picture a document saved of itself) or its first lines of text. Looks are kept with the file's metadata.
-type LookWay = 'video' | 'heif' | 'tiff' | 'pdf' | 'zip' | 'text';
+type LookWay = 'video' | 'heif' | 'tiff' | 'pdf' | 'zip' | 'html' | 'text';
 export type Look = { picture: string } | { text: string } | false;
 /** The largest file a look is made from: everything but a video is read whole. */
 const LOOK_MAX = 60 * 1024 * 1024;
@@ -142,7 +142,8 @@ export function lookWay(r: Row): LookWay | null {
   const w = stillWay(r);
   if (w) return w;
   if (ZIP_DOC_EXTS.has(r.ext)) return 'zip';
-  if (isText(r) || r.ext === 'html' || r.ext === 'htm') return 'text';
+  if (r.ext === 'html' || r.ext === 'htm' || (!r.ext && /^text\/html\b/i.test(r.mime ?? ''))) return 'html';
+  if (isText(r)) return 'text';
   return null;
 }
 /** A picture the browser draws as it is (not one of the ones that need a look). */
@@ -191,6 +192,7 @@ async function makeLook(r: Row, way: LookWay): Promise<Look> {
   if (way !== 'video' && (r.size ?? 0) > LOOK_MAX) return false;
   const src = srcOfRow(r);
   if (way === 'video') { const s = await decodeStill(src); return s ? { picture: s } : false; }
+  if (way === 'html') return htmlLook(src);
   if (way === 'text') { const t = await textHead(src, r.ext, r.size); return t === false ? false : { text: t }; }
   if (way === 'zip') return zipDocLook(src, r.ext, r.size);
   const s = await decodeStillOf(way, src);
@@ -214,7 +216,8 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
     p = (async () => {
       try {
         const saved = await getStill(r.key).catch(() => undefined);
-        if (saved) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
+        // a text look with nothing in it (a web page read only to its first 8 KB, before) is made again
+        if (saved && !(saved.startsWith('text:') && !saved.slice(5).trim())) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
         if (stillsRunning >= STILLS_AT_ONCE) await new Promise<void>((go) => stillsWaiting.push(go));
         stillsRunning++;
         try {
@@ -299,7 +302,7 @@ export function lookEl(r: Row, cls: string, text = false): HTMLElement {
   if (!lookWay(r)) return box;
   const show = (l: Look | undefined) => {
     // a page (a PDF's, a document's) is shown from its top
-    if (l && 'picture' in l) box.replaceChildren(h('img', { src: l.picture, alt: '', class: lookWay(r) === 'pdf' || lookWay(r) === 'zip' ? 'rfm-page' : null }));
+    if (l && 'picture' in l) box.replaceChildren(h('img', { src: l.picture, alt: '', class: ['pdf', 'zip', 'html'].includes(lookWay(r) ?? '') ? 'rfm-page' : null }));
     else if (l && text) { box.replaceChildren(textEl(r, l.text)); box.classList.add('rfm-still-text'); }
   };
   const ask = (): unknown => lookOf(r, () => box.isConnected).then((l) => (l === undefined && box.isConnected ? ask() : show(l)));
