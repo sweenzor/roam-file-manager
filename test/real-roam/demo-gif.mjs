@@ -73,6 +73,12 @@ const removeLeftovers = () => evalIn(async (titles) => {
     for (const url of new Set(strings.flatMap((s) => s.match(/https:\/\/firebasestorage[^\s)}]+/g) ?? []))) { try { await api.file.delete({ url }); n++; } catch { /* gone already */ } }
     await api.data.page.delete({ page: { uid } });
   }
+  // Real Roam's own test files (fm-ci-…) that a run left behind, such as the picture Roam stores for a PDF
+  // highlight, so that the pictures show the demo files only. Runs never overlap (concurrency group real-roam).
+  for (const f of (await api.file.list?.().catch(() => null)) ?? []) {
+    if (!/^fm-ci-/.test(f.filename ?? '')) continue;
+    try { await api.file.delete({ url: f.url }); n++; } catch { /* gone already */ }
+  }
   return n;
 }, Object.keys(PAGES));
 
