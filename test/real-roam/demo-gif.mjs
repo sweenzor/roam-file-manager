@@ -62,19 +62,32 @@ const PAGES = {
 const UNUSED_PAGE = 'Kitchen ideas, early';
 const UNUSED = ['kitchen-layout-v1.png', 'appliance-specifications.pdf'];
 const PLAN = 'kitchen-floor-plan.png';
+// the samples uploaded for the looks picture (screenshots.mjs), named here so a leftover of them is removed
+const SAMPLE_NAMES = ['meadow.heic', 'tile-order.pdf', 'brief-with-thumbnail.docx', 'quotes.xlsx', 'notes.md', 'budget.json', 'kitchen-plan.pptx', 'meadow.tif', 'paint-guide.html', 'cabinet-sizes.csv', 'shopping-list.txt'];
 
 /** Removes the demo pages, and the uploads their blocks hold, that an earlier run left behind. */
-const removeLeftovers = () => evalIn(async (titles) => {
+const removeLeftovers = () => evalIn(async ([pages, SAMPLE_NAMES]) => {
   const api = window.roamAlphaAPI; let n = 0;
-  for (const title of titles) {
+  for (const title of Object.keys(pages)) {
     const uid = api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', title);
     if (!uid) continue;
     const strings = api.data.q('[:find [?s ...] :in $ ?t :where [?p :node/title ?t] [?b :block/page ?p] [?b :block/string ?s]]', title) ?? [];
     for (const url of new Set(strings.flatMap((s) => s.match(/https:\/\/firebasestorage[^\s)}]+/g) ?? []))) { try { await api.file.delete({ url }); n++; } catch { /* gone already */ } }
     await api.data.page.delete({ page: { uid } });
   }
+  // Files earlier runs left in the graph, so that the pictures show this run's files only: Real Roam's own
+  // test files (fm-ci-…, such as the picture Roam stores for a PDF highlight), and demo or sample files of the
+  // names used here that no block holds any more. Runs never overlap (concurrency group real-roam).
+  const names = new Set([...Object.values(pages).flat().flatMap((s) => [...s.matchAll(/\{([^}]+)\}/g)].map((m) => m[1])), ...SAMPLE_NAMES]);
+  const inBlocks = (api.data.q('[:find [?s ...] :where [?b :block/string ?s] [(clojure.string/includes? ?s "firebasestorage")]]') ?? []).join('\n');
+  for (const f of (await api.file.list?.().catch(() => null)) ?? []) {
+    const name = f.filename ?? '';
+    const ours = /^fm-ci-/.test(name) || names.has(name) || names.has(name.replace(/\.[^.]+$/, ''));
+    if (!ours || inBlocks.includes(f.url.replace(/\?.*$/, ''))) continue;
+    try { await api.file.delete({ url: f.url }); n++; } catch { /* gone already */ }
+  }
   return n;
-}, Object.keys(PAGES));
+}, [PAGES, SAMPLE_NAMES]);
 
 /** Uploads the demo files and writes the pages. Returns { urls: {name: url}, blocks: {name: [uid]}, pages: [uid] }. */
 const makeDemo = async () => {

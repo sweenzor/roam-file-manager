@@ -591,6 +591,12 @@ try {
           if ((await fetch(url.replace(/\?.*$/, ''))).status !== 200) continue;
           try { await api.file.delete({ url }); } catch (e) { left.push(String(e).slice(0, 120)); }
         }
+        // what Roam stored for the test files by itself (the picture of a PDF highlight, "fm-ci-paper-<run>-….png"),
+        // and anything an earlier run left: every fm-ci- file of the graph
+        for (const f of (await api.file.list?.().catch(() => null)) ?? []) {
+          if (!/^fm-ci-/.test(f.filename ?? '')) continue;
+          try { await api.file.delete({ url: f.url }); } catch (e) { left.push(String(e).slice(0, 120)); }
+        }
         return left;
       }, [{ ...urls, ...Object.fromEntries(STALE.map((u, i) => [`stale${i}`, u])) }, pageUids]);
       if (left.length) log('cleanup could not delete', left.join('; '));
