@@ -256,7 +256,9 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
       try {
         // what an encrypted graph's file looks like stays in this window: nothing decrypted is written to the device
         const keep = !isEncrypted(r.key);
-        const saved = keep ? await getStill(r.key).catch(() => undefined) : undefined;
+        // (and it waits its turn as a read from the device would: the element asking is put on the page first,
+        // and this promise is in stillsPending before it can end)
+        const saved = keep ? await getStill(r.key).catch(() => undefined) : await new Promise<undefined>((ok) => setTimeout(ok));
         // a text look with nothing in it (a web page read only to its first 8 KB, before) is made again
         if (saved && !(saved.startsWith('text:') && !saved.slice(5).trim())) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
         if (stillsRunning >= STILLS_AT_ONCE) await new Promise<void>((go) => stillsWaiting.push(go));

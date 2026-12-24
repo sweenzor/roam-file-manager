@@ -937,7 +937,7 @@ function stillOf(r, wanted, make) {
     p = (async () => {
       try {
         const keep = !isEncrypted(r.key);
-        const saved = keep ? await getStill(r.key).catch(() => void 0) : void 0;
+        const saved = keep ? await getStill(r.key).catch(() => void 0) : await new Promise((ok) => setTimeout(ok));
         if (saved && !(saved.startsWith("text:") && !saved.slice(5).trim())) {
           const l = lookOfStored(saved);
           looks.set(r.key, l);
