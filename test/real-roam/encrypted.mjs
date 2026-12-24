@@ -73,13 +73,15 @@ async function openOrMake() {
   say('clicked', await clickText(/^(\+ ?)?(create new (graph|database)|new graph|create graph|create a new graph)$/));
   await sleep(3000);
   say('new-graph form', await screen());
-  const nameField = roam.page.locator('input[placeholder*="name" i], input[name*="name" i], input[type="text"]').first();
-  if (await nameField.count()) { await nameField.fill(GRAPH); await sleep(300); }
-  say('encrypted option', await clickText(/^(encrypted|encrypt( graph)?|end-to-end encrypted)/));
+  await roam.page.locator('input[placeholder="New Hosted Graph Name"]').fill(GRAPH);
+  await sleep(300);
+  say('checkbox', await evalIn(() => [...document.querySelectorAll('input[type=checkbox]')].map((c) => (c.closest('label')?.innerText ?? c.parentElement?.innerText ?? '').trim().slice(0, 120))));
+  // the one checkbox of the form is the encryption one (logged above)
+  await roam.page.locator('input[type=checkbox]').last().check({ force: true }).catch((e) => say('check failed', e.message.split('\n')[0]));
   await sleep(1000);
-  say('form after choosing encrypted', await screen());
+  say('form after ticking', await screen());
   await answerPassword('new graph form');
-  say('create clicked', await clickText(/^(create( new)?( graph| database)?|create encrypted graph)$/));
+  say('create clicked', await clickText(/^create (hosted|encrypted)( hosted)? graph$/));
   for (let t = 0; t < 40; t++) {
     await sleep(3000);
     if (await graphOpen().catch(() => false)) return 'made';
