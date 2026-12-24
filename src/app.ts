@@ -4,8 +4,8 @@ import { scanGraph, keysInUse, pdfKeys } from './scan.ts';
 import { storageKey } from './files.ts';
 import { getMeta, putMeta, getSeen, putSeen, forget, fetchMeta, localMeta, listStored, type Meta, type Seen } from './store.ts';
 import { stopDecoders } from './decode.ts';
-import { FilesView, defaultState, srcOfRow, type ViewState } from './view.ts';
-import { kindOf, kindOfType, extOf, extOfType, storedName, isLocal, isOwnKey, isOwnLocalKey } from './files.ts';
+import { FilesView, defaultState, srcOfRow, saveDecrypted, type ViewState } from './view.ts';
+import { kindOf, kindOfType, extOf, extOfType, storedName, isLocal, isOwnKey, isOwnLocalKey, isEncrypted } from './files.ts';
 
 export const VIEW_ID = 'roam-file-manager';
 const api = () => (window as any).roamAlphaAPI;
@@ -190,7 +190,9 @@ export class App {
   mount(host: HTMLElement) {
     const state = loadState();
     this.view = new FilesView({
-      openFile: (r) => window.open(srcOfRow(r), '_blank', 'noopener'),
+      // an encrypted graph's file is saved decrypted, as Roam does when its link in a block is clicked: its own
+      // address holds only the encrypted file, and Roam's desktop app opens addresses in the web browser
+      openFile: (r) => (isEncrypted(r.key) ? void saveDecrypted(r) : window.open(srcOfRow(r), '_blank', 'noopener')),
       openMentions: (r) => this.openMentions(r),
       deleteFiles: (rows) => this.deleteFiles(rows),
       dateTitle: (ms) => api().util.dateToPageTitle(new Date(ms)),

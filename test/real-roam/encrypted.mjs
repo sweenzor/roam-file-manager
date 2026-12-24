@@ -206,50 +206,17 @@ try {
   await evalIn((d) => document.querySelector(`${d} .cancel-button`).click(), DIALOG);
   await sleep(1000);
 
-  // ---- PROBE (temporary): what opening a file does in Roam's desktop app ----
+  // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
   {
-    const targets = async () => (await (await fetch('http://127.0.0.1:9222/json')).json()).map((t) => `${t.type} ${t.url.slice(0, 40)}`);
-    const procs = () => execFileSync('sh', ['-c', 'ps -eo comm,args | grep -iE "xdg-open|gio|firefox|chrom|sensible" | grep -v grep | cut -c1-120 || true'], { encoding: 'utf8' });
-    log('PROBE targets before', JSON.stringify(await targets()));
-    await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.picture]);
-    await sleep(3000);
-    log('PROBE targets after clicking the name (https)', JSON.stringify(await targets()), procs());
-    const r1 = await evalIn(async (url) => {
-      const f = await window.roamAlphaAPI.file.get({ url });
-      const u = URL.createObjectURL(f);
-      const w = window.open(u, '_blank');
-      return { opened: !!w, closed: w ? w.closed : null };
-    }, made.urls[NAMES.picture]);
-    await sleep(3000);
-    log('PROBE window.open(blob) ->', JSON.stringify(r1), JSON.stringify(await targets()), procs());
-    const r2 = await evalIn(async (url) => {
-      const f = await window.roamAlphaAPI.file.get({ url });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove();
-      return true;
-    }, made.urls[NAMES.pdf]);
-    await sleep(3000);
-    log('PROBE <a target=_blank> blob pdf ->', JSON.stringify(r2), JSON.stringify(await targets()), procs());
-    // how Roam itself opens a picture in a block: what does a click on it do?
-    log('PROBE electron', JSON.stringify(await evalIn(() => ({ ua: navigator.userAgent.slice(-80), keys: Object.keys(window).filter((k) => /electron|roamElectron|ipc|desktop/i.test(k)).slice(0, 20) }))));
-    // what Roam itself does with an encrypted file in a block: the text file's link, the picture, the PDF
-    const dl = () => execFileSync('sh', ['-c', 'ls -la ~/Downloads 2>/dev/null | tail -n +4 | cut -c30- || true; ls -t ~/.config/"Roam Research"/ 2>/dev/null | head -3'], { encoding: 'utf8' });
-    await closeAllFiles();
-    await evalIn((t) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title: t } }), TEST_PAGE);
-    await sleep(4000);
-    log('PROBE page blocks', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.roam-article .rm-block-text, .roam-article .rm-block__input')].map((b) => b.innerHTML.replace(/https:\/\/[^"]+/g, 'URL').slice(0, 260)))));
-    await evalIn(() => { const a = [...document.querySelectorAll('.roam-article a')].find((a) => /shopping/.test(a.textContent) || /txt/.test(a.href)); a?.click(); return a?.outerHTML.slice(0, 200); }).then((h) => log('PROBE clicked link', h?.replace(/https:\/\/[^"]+/g, 'URL')));
-    await sleep(4000);
-    log('PROBE after link click', JSON.stringify(await targets()), procs(), dl(), JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-overlay, .bp3-dialog, .bp3-toast')].map((e) => e.className + ' ' + e.innerText.slice(0, 80)))));
-    await roam.page.keyboard.press('Escape');
-    const img = await evalIn(() => { const i = document.querySelector('.roam-article img.rm-inline-img, .roam-article .rm-inline-img img, .roam-article img'); return i ? { src: i.src.slice(0, 30), cls: i.className } : null; });
-    log('PROBE block picture', JSON.stringify(img));
-    await evalIn(() => document.querySelector('.roam-article img.rm-inline-img, .roam-article img')?.click());
-    await sleep(3000);
-    log('PROBE after picture click', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-overlay, .bp3-dialog, .rm-image-zoom, [class*="zoom"], [class*="lightbox"]')].map((e) => `${e.className} imgs:${[...e.querySelectorAll('img')].map((i) => i.src.slice(0, 20)).join(',')}`))), procs(), dl());
-    await roam.page.keyboard.press('Escape');
-    log('PROBE pdf', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.roam-article iframe, .roam-article .rm-pdf, .roam-article [class*="pdf"]')].map((e) => `${e.tagName} ${e.className} ${(e.src || '').slice(0, 30)}`).slice(0, 6))));
-    await openAllFiles();
-    for (const p of roam.browser.contexts()[0].pages()) if (p !== roam.page) { log('PROBE other page', p.url().slice(0, 60)); await p.close().catch(() => {}); }
+    const downloads = path.join(os.homedir(), 'Downloads');
+    const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.', 'getwindowname', '%@'], { encoding: 'utf8' }).trim().split('\n').join(' | '); } catch { return '?'; } };
+    const saved = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads) : []);
+    await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
+    await waitFor('the saved file', () => saved().includes(NAMES.text), 15000).catch(() => {});
+    const file = path.join(downloads, NAMES.text);
+    const ok = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
+    check('a click on an encrypted file\'s name saves it, decrypted, under its own name', ok, ok ? `~/Downloads/${NAMES.text}` : `Downloads: ${saved().join(', ') || 'nothing'}; windows: ${windows()}`);
+    if (fs.existsSync(file)) fs.rmSync(file);
   }
 
   // ---- kept on the device ----

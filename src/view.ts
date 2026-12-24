@@ -183,6 +183,13 @@ function decryptedSrc(r: Row): Promise<string | false> {
   }
   return p;
 }
+/** Saves an encrypted graph's file, decrypted, under its own name (a download, as Roam's own link to it does). */
+export async function saveDecrypted(r: Row) {
+  const src = await decryptedSrc(r);
+  if (!src) return;
+  const a = h('a', { href: src, download: r.name, style: { display: 'none' } });
+  document.body.append(a); a.click(); a.remove();
+}
 /** Lets go of every decrypted file (the view is closed). */
 export function forgetDecrypted() { for (const o of opened.values()) URL.revokeObjectURL(o.url); opened.clear(); openedBytes = 0; }
 /** The address a file's bytes are read from: its own, or for an encrypted file the decrypted copy; false when there is none. */

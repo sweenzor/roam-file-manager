@@ -857,6 +857,14 @@ function decryptedSrc(r) {
   }
   return p;
 }
+async function saveDecrypted(r) {
+  const src = await decryptedSrc(r);
+  if (!src) return;
+  const a = h("a", { href: src, download: r.name, style: { display: "none" } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
 function forgetDecrypted() {
   for (const o of opened.values()) URL.revokeObjectURL(o.url);
   opened.clear();
@@ -1927,7 +1935,9 @@ var App = class {
   mount(host) {
     const state = loadState();
     this.view = new FilesView({
-      openFile: (r) => window.open(srcOfRow(r), "_blank", "noopener"),
+      // an encrypted graph's file is saved decrypted, as Roam does when its link in a block is clicked: its own
+      // address holds only the encrypted file, and Roam's desktop app opens addresses in the web browser
+      openFile: (r) => isEncrypted(r.key) ? void saveDecrypted(r) : window.open(srcOfRow(r), "_blank", "noopener"),
       openMentions: (r) => this.openMentions(r),
       deleteFiles: (rows) => this.deleteFiles(rows),
       dateTitle: (ms) => api().util.dateToPageTitle(new Date(ms)),
