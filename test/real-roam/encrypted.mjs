@@ -207,29 +207,33 @@ try {
   await sleep(1000);
 
   // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
-  // Both start the same download, and Roam's desktop app asks where to save it (a Save window titled with
-  // the download's address, measured 2026-12-24); it is answered with Enter, which keeps the name given.
+  // Both start the same download, and Roam's desktop app asks where to save it in a Save window (measured
+  // 2026-12-24). That window takes no key press under Xvfb, so it is closed, and the second click's download
+  // is saved straight to a folder of the test's, to compare its bytes.
   {
     const bcdp = await roam.browser.newBrowserCDPSession();
-    const started = [];
+    const started = [], done = [];
     bcdp.on('Browser.downloadWillBegin', (e) => started.push({ scheme: e.url.split(':')[0], name: e.suggestedFilename }));
-    const done = []; bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') done.push(e.state); });
+    bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') done.push(e.state); });
+    const clickName = () => evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
     await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true });
-    await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
+    await clickName();
     await waitFor('the download to start', () => started.length > 0, 15000).catch(() => {});
     check('a click on an encrypted file\'s name starts a download of the decrypted file under its own name', started[0]?.scheme === 'blob' && started[0].name === NAMES.text, JSON.stringify(started));
     const xdo = (...a) => { try { return execFileSync('xdotool', a, { encoding: 'utf8' }).trim(); } catch { return ''; } };
     const dialog = await waitFor('the Save window', () => xdo('search', '--name', '^blob:').split('\n')[0] || null, 15000).catch(() => '');
-    // (Xvfb has no window manager to activate a window: it is given the keyboard focus straight)
-    if (dialog) {
-      log('Save window:', xdo('getwindowgeometry', dialog).replace(/\n/g, ' '), (() => { try { return execFileSync('xprop', ['-id', dialog, 'WM_CLASS', '_NET_WM_WINDOW_TYPE', 'WM_TRANSIENT_FOR'], { encoding: 'utf8' }).replace(/\n/g, ' '); } catch { return ''; } })());
-      xdo('windowfocus', '--sync', dialog); await sleep(800); xdo('key', 'Return');
-    }
-    await waitFor('the download to finish', () => done.length > 0, 15000).catch(() => {});
-    const where = (() => { try { return execFileSync('sh', ['-c', `find "${os.homedir()}" /tmp -xdev -name "${NAMES.text}" -mmin -5 2>/dev/null | head -1`], { encoding: 'utf8' }).trim(); } catch { return ''; } })();
-    const same = !!where && fs.readFileSync(where).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
-    check('the saved file is the decrypted file, byte for byte', same, where ? `${where.replace(os.homedir(), '~')}, download ${done.join(' ')}` : `no file; download ${done.join(' ') || 'not finished'}; Save window ${dialog ? 'answered' : 'not found'}`);
-    if (where) fs.rmSync(where);
+    check('Roam\'s desktop app asks where to save it, as for its own link to the file', !!dialog);
+    if (dialog) { xdo('windowclose', dialog); await sleep(1000); }
+    const into = fs.mkdtempSync(path.join(os.tmpdir(), 'rfm-saved-'));
+    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: into, eventsEnabled: true });
+    done.length = 0;
+    await clickName();
+    await waitFor('the download to finish', () => done.includes('completed') || done.includes('canceled'), 20000).catch(() => {});
+    const file = path.join(into, NAMES.text);
+    const same = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
+    check('what is saved is the decrypted file, byte for byte', same, `download ${done.join(' ') || 'not finished'}; ${fs.readdirSync(into).join(', ') || 'no file'}`);
+    fs.rmSync(into, { recursive: true, force: true });
+    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default' }).catch(() => {});
     await bcdp.detach().catch(() => {});
   }
 
