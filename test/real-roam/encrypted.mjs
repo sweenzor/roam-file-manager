@@ -8,7 +8,8 @@
 // Opens the account's encrypted test graph (and makes it the first time: see openEncryptedGraph in
 // roam.mjs), uploads a picture, a HEIC photo, a PDF and a text file to a test page, and checks: they are
 // listed with their own names and sizes; their thumbnails, the hover preview, the tiles and the delete
-// confirmation show the decrypted file (a pixel of the picture is compared); the small copies are kept
+// confirmation show the decrypted file (a pixel of the picture is compared); a click on a name saves the
+// decrypted file, as Roam's own link to it does; the small copies are kept
 // while Roam is open (never on the device), so opening Files again decrypts nothing. Then it removes its
 // files and page again.
 // Writes RESULTS.md and PNG screenshots to $OUT/encrypted.
@@ -206,37 +207,6 @@ try {
   await evalIn((d) => document.querySelector(`${d} .cancel-button`).click(), DIALOG);
   await sleep(1000);
 
-  // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
-  // Both start the same download, and Roam's desktop app asks where to save it in a Save window (measured
-  // 2026-12-24). That window takes no key press under Xvfb, so it is closed, and the second click's download
-  // is saved straight to a folder of the test's, to compare its bytes.
-  {
-    const bcdp = await roam.browser.newBrowserCDPSession();
-    const started = [], done = [];
-    bcdp.on('Browser.downloadWillBegin', (e) => started.push({ scheme: e.url.split(':')[0], name: e.suggestedFilename }));
-    bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') done.push(e.state); });
-    const clickName = () => evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
-    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true });
-    await clickName();
-    await waitFor('the download to start', () => started.length > 0, 15000).catch(() => {});
-    check('a click on an encrypted file\'s name starts a download of the decrypted file under its own name', started[0]?.scheme === 'blob' && started[0].name === NAMES.text, JSON.stringify(started));
-    const xdo = (...a) => { try { return execFileSync('xdotool', a, { encoding: 'utf8' }).trim(); } catch { return ''; } };
-    const dialog = await waitFor('the Save window', () => xdo('search', '--name', '^blob:').split('\n')[0] || null, 15000).catch(() => '');
-    check('Roam\'s desktop app asks where to save it, as for its own link to the file', !!dialog);
-    if (dialog) { xdo('windowclose', dialog); await sleep(1000); }
-    const into = fs.mkdtempSync(path.join(os.tmpdir(), 'rfm-saved-'));
-    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: into, eventsEnabled: true });
-    done.length = 0;
-    await clickName();
-    await waitFor('the download to finish', () => done.includes('completed') || done.includes('canceled'), 20000).catch(() => {});
-    const file = path.join(into, NAMES.text);
-    const same = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
-    check('what is saved is the decrypted file, byte for byte', same, `download ${done.join(' ') || 'not finished'}; ${fs.readdirSync(into).join(', ') || 'no file'}`);
-    fs.rmSync(into, { recursive: true, force: true });
-    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default' }).catch(() => {});
-    await bcdp.detach().catch(() => {});
-  }
-
   // ---- kept on the device ----
   if (watched) {
     const before = await countGets();
@@ -247,7 +217,36 @@ try {
     const n = (await countGets()) - before;
     check('opening Files again decrypts nothing: the small copies are kept while Roam is open', /^picture \d/.test(await thumbOf(NAMES.picture)) && n === 0, `file.get called ${n} times`);
   } else log('note: roamAlphaAPI.file.get could not be watched; the device copy check is skipped');
-  await closeAllFiles();
+  // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
+  // Both start the same download, and Roam's desktop app asks where to save it in a Save window (measured
+  // 2026-12-24). That window takes no key press under Xvfb (and closing it closes Roam), so the first click's
+  // download is saved straight to a folder of the test's, to compare its bytes, and the second is left at the
+  // Save window, last: Roam is quit after it.
+  {
+    const bcdp = await roam.browser.newBrowserCDPSession();
+    const started = [], done = [];
+    bcdp.on('Browser.downloadWillBegin', (e) => started.push({ scheme: e.url.split(':')[0], name: e.suggestedFilename }));
+    bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') done.push(e.state); });
+    const clickName = () => evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
+    const into = fs.mkdtempSync(path.join(os.tmpdir(), 'rfm-saved-'));
+    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: into, eventsEnabled: true });
+    await clickName();
+    await waitFor('the download to finish', () => done.includes('completed') || done.includes('canceled'), 20000).catch(() => {});
+    const file = path.join(into, NAMES.text);
+    check('a click on an encrypted file\'s name starts a download of the decrypted file under its own name', started[0]?.scheme === 'blob' && started[0].name === NAMES.text, JSON.stringify(started));
+    const same = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
+    check('what is saved is the decrypted file, byte for byte', same, `download ${done.join(' ') || 'not finished'}; ${fs.readdirSync(into).join(', ') || 'no file'}`);
+    fs.rmSync(into, { recursive: true, force: true });
+    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true });
+    started.length = 0;
+    await clickName();
+    await waitFor('the download to start', () => started.length > 0, 15000).catch(() => {});
+    const xdo = (...a) => { try { return execFileSync('xdotool', a, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    const dialog = await waitFor('the Save window', () => xdo('search', '--name', '^blob:').split('\n')[0] || null, 15000).catch(() => '');
+    check('Roam\'s desktop app asks where to save it, as for its own link to the file', !!dialog);
+    await bcdp.detach().catch(() => {});
+  }
+
 } catch (e) {
   failed = e.message.split('\n')[0];
   log('ERROR', e.message);
