@@ -453,7 +453,7 @@ async function encrypted() {
   await openFiles();
   if (!(await evalIn((v) => document.querySelector(v).classList.contains('rfm-grid'), VIEW))) await roam.page.click(`${VIEW} .rfm-grid-button`);
   await waitFor('every encrypted demo file as a tile', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length, VIEW).then((n) => n >= ENCRYPTED_FILES.length), 30000);
-  await waitFor('every encrypted demo file drawn', () => evalIn((v) => [...document.querySelectorAll(`${v} .rfm-tile`)].every((t) => t.querySelector('.rfm-text') || [...t.querySelectorAll('.rfm-tile-pic img')].some((i) => i.complete && i.naturalWidth > 0))), 60000);
+  await waitFor('every encrypted demo file drawn', () => evalIn((v) => { const tiles = [...document.querySelectorAll(`${v} .rfm-tile`)]; return tiles.length > 0 && tiles.every((t) => t.querySelector('.rfm-text') || [...t.querySelectorAll('.rfm-tile-pic img')].some((i) => i.complete && i.naturalWidth > 0)); }, VIEW), 90000);
   await parkMouse();
   await snap('encrypted', await boxOf(`${VIEW} .rm-pages-toolbar, ${VIEW} .rfm-tile`, 12));
   await roam.page.click(`${VIEW} .rfm-grid-button`);
