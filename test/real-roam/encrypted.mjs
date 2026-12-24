@@ -207,31 +207,26 @@ try {
   await sleep(1000);
 
   // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
+  // Both start the same download, and Roam's desktop app asks where to save it (a Save window titled with
+  // the download's address, measured 2026-12-24); it is answered with Enter, which keeps the name given.
   {
-    const downloads = path.join(os.homedir(), 'Downloads');
-    const windows = () => { try { return execFileSync('xdotool', ['search', '--name', '.', 'getwindowname', '%@'], { encoding: 'utf8' }).trim().split('\n').join(' | '); } catch { return '?'; } };
-    const saved = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads) : []);
-    // PROBE (temporary): the downloads Chromium starts, as it sees them
     const bcdp = await roam.browser.newBrowserCDPSession();
-    bcdp.on('Browser.downloadWillBegin', (e) => log('PROBE download begins', e.url.slice(0, 16), e.suggestedFilename));
-    bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') log('PROBE download', e.state, e.receivedBytes, e.totalBytes); });
-    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true }).catch((e) => log('PROBE setDownloadBehavior', e.message.split('\n')[0]));
+    const started = [];
+    bcdp.on('Browser.downloadWillBegin', (e) => started.push({ scheme: e.url.split(':')[0], name: e.suggestedFilename }));
+    const done = []; bcdp.on('Browser.downloadProgress', (e) => { if (e.state !== 'inProgress') done.push(e.state); });
+    await bcdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true });
     await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
-    await waitFor('the saved file', () => saved().includes(NAMES.text), 15000).catch(() => {});
-    const file = path.join(downloads, NAMES.text);
-    const ok = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
-    check('a click on an encrypted file\'s name saves it, decrypted, under its own name', ok, ok ? `~/Downloads/${NAMES.text}` : `Downloads: ${saved().join(', ') || 'nothing'}; windows: ${windows()}`);
-    if (fs.existsSync(file)) fs.rmSync(file);
-    // PROBE (temporary): where a download goes, ours and Roam's own (its link to the file in the block)
-    const found = () => { try { return execFileSync('sh', ['-c', 'find /home /tmp -xdev \\( -name "*shopping-list*" -o -name "*.crdownload" \\) -mmin -3 2>/dev/null | grep -v real-roam/samples | head'], { encoding: 'utf8' }).trim(); } catch { return '?'; } };
-    log('PROBE after our click:', found() || 'nothing', '| roam.log download lines:', (() => { try { return execFileSync('sh', ['-c', `grep -iE "download|save" "${roam.logDir}/roam.log" | sed -E "s#https?://[^ ]+#URL#g; s#[[:alnum:]._%+-]+@[[:alnum:].-]+#EMAIL#g" | cut -c1-200 | tail -5 || true`], { encoding: 'utf8' }).trim(); } catch { return '?'; } })());
-    await closeAllFiles();
-    await evalIn((t) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title: t } }), TEST_PAGE);
-    await sleep(3000);
-    await evalIn(() => [...document.querySelectorAll('.roam-article a')].find((a) => /\.txt\.enc/.test(decodeURIComponent(a.href)))?.click());
-    await sleep(8000);
-    log('PROBE after Roam\'s own link click:', found() || 'nothing', '| windows:', windows(), '| toasts:', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-toast')].map((t) => t.innerText.slice(0, 100)))));
-    await openAllFiles();
+    await waitFor('the download to start', () => started.length > 0, 15000).catch(() => {});
+    check('a click on an encrypted file\'s name starts a download of the decrypted file under its own name', started[0]?.scheme === 'blob' && started[0].name === NAMES.text, JSON.stringify(started));
+    const xdo = (...a) => { try { return execFileSync('xdotool', a, { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    const dialog = await waitFor('the Save window', () => xdo('search', '--name', '^blob:').split('\n')[0] || null, 15000).catch(() => '');
+    if (dialog) { xdo('windowactivate', '--sync', dialog); await sleep(500); xdo('key', '--window', dialog, 'Return'); }
+    await waitFor('the download to finish', () => done.length > 0, 15000).catch(() => {});
+    const where = (() => { try { return execFileSync('sh', ['-c', `find "${os.homedir()}" /tmp -xdev -name "${NAMES.text}" -mmin -5 2>/dev/null | head -1`], { encoding: 'utf8' }).trim(); } catch { return ''; } })();
+    const same = !!where && fs.readFileSync(where).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
+    check('the saved file is the decrypted file, byte for byte', same, where ? `${where.replace(os.homedir(), '~')}, download ${done.join(' ')}` : `no file; download ${done.join(' ') || 'not finished'}; Save window ${dialog ? 'answered' : 'not found'}`);
+    if (where) fs.rmSync(where);
+    await bcdp.detach().catch(() => {});
   }
 
   // ---- kept on the device ----
