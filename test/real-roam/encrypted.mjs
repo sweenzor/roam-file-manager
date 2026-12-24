@@ -220,7 +220,11 @@ try {
     check('a click on an encrypted file\'s name starts a download of the decrypted file under its own name', started[0]?.scheme === 'blob' && started[0].name === NAMES.text, JSON.stringify(started));
     const xdo = (...a) => { try { return execFileSync('xdotool', a, { encoding: 'utf8' }).trim(); } catch { return ''; } };
     const dialog = await waitFor('the Save window', () => xdo('search', '--name', '^blob:').split('\n')[0] || null, 15000).catch(() => '');
-    if (dialog) { xdo('windowactivate', '--sync', dialog); await sleep(500); xdo('key', '--window', dialog, 'Return'); }
+    // (Xvfb has no window manager to activate a window: it is given the keyboard focus straight)
+    if (dialog) {
+      log('Save window:', xdo('getwindowgeometry', dialog).replace(/\n/g, ' '), (() => { try { return execFileSync('xprop', ['-id', dialog, 'WM_CLASS', '_NET_WM_WINDOW_TYPE', 'WM_TRANSIENT_FOR'], { encoding: 'utf8' }).replace(/\n/g, ' '); } catch { return ''; } })());
+      xdo('windowfocus', '--sync', dialog); await sleep(800); xdo('key', 'Return');
+    }
     await waitFor('the download to finish', () => done.length > 0, 15000).catch(() => {});
     const where = (() => { try { return execFileSync('sh', ['-c', `find "${os.homedir()}" /tmp -xdev -name "${NAMES.text}" -mmin -5 2>/dev/null | head -1`], { encoding: 'utf8' }).trim(); } catch { return ''; } })();
     const same = !!where && fs.readFileSync(where).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));

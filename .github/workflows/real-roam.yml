@@ -77,7 +77,7 @@ jobs:
           [ -f "$deb" ] || curl -fsSL -o "$deb" "https://roam-electron-deploy.s3.us-east-2.amazonaws.com/roam-research_${ROAM_VERSION}_amd64.deb"
           echo "$(echo "$ROAM_DEB_SHA512" | base64 -d | od -An -v -tx1 | tr -d ' \n')  $deb" | sha512sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "$deb" xvfb xdotool
+          sudo apt-get install -y -qq "$deb" xvfb xdotool x11-utils
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
 
       - name: Run the extension in real Roam
