@@ -249,16 +249,18 @@ const encryptedOpen = (graph) => evalIn((g) => !!(window.roamAlphaAPI?.data?.q &
 export async function openEncryptedGraph(password, { graph = ENCRYPTED_GRAPH, make = false } = {}) {
   const unlock = async () => {
     const field = roam.page.locator('input[type="password"]');
-    if ((await field.count()) !== 1) return false;
-    await field.fill(password);
+    if ((await field.count()) !== 1 || !(await field.isVisible())) return false;
+    await field.fill(password, { timeout: 5000 });
     await sleep(300);
     const go = roam.page.locator('button, .bp3-button', { hasText: /^Continue$/ });
-    if (await go.count()) await go.first().click(); else await field.press('Enter');
+    if (await go.count()) await go.first().click({ timeout: 5000 }); else await field.press('Enter', { timeout: 5000 });
     await sleep(3000);
     return true;
   };
+  const where = () => evalIn(() => `${location.hash.split('/').slice(0, 3).join('/')}, ${document.querySelectorAll('input[type=password]').length} password fields, api ${!!window.roamAlphaAPI?.data?.q}`).catch((e) => `unreadable: ${e.message.split('\n')[0]}`);
   const wait = async (tries) => {
     for (let t = 0; t < tries; t++) {
+      if (t % 5 === 0) log(`encrypted graph: waiting (${t}/${tries}): ${await where()}`);
       if (await encryptedOpen(graph).catch(() => false)) return true;
       if (!(await unlock().catch(() => false))) await sleep(2000);
     }

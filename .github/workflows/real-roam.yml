@@ -111,7 +111,7 @@ jobs:
         run: |
           export DISPLAY=:99
           pgrep -x Xvfb >/dev/null || { Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 1; }
-          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/encrypted.mjs
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" timeout -k 30 600 node test/real-roam/encrypted.mjs
 
       - name: Summary
         if: always() && steps.creds.outputs.ok == 'true'
