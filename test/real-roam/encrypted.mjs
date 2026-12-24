@@ -217,6 +217,16 @@ try {
     const ok = fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(path.join(dir, 'shopping-list.txt')));
     check('a click on an encrypted file\'s name saves it, decrypted, under its own name', ok, ok ? `~/Downloads/${NAMES.text}` : `Downloads: ${saved().join(', ') || 'nothing'}; windows: ${windows()}`);
     if (fs.existsSync(file)) fs.rmSync(file);
+    // PROBE (temporary): where a download goes, ours and Roam's own (its link to the file in the block)
+    const found = () => { try { return execFileSync('sh', ['-c', 'find / -xdev \\( -name "*shopping-list*" -o -name "*.crdownload" \\) -mmin -3 2>/dev/null | grep -v real-roam/samples | head'], { encoding: 'utf8' }).trim(); } catch { return '?'; } };
+    log('PROBE after our click:', found() || 'nothing', '| roam.log download lines:', (() => { try { return execFileSync('sh', ['-c', `grep -ciE "download" "${roam.logDir}/roam.log" || true`], { encoding: 'utf8' }).trim(); } catch { return '?'; } })());
+    await closeAllFiles();
+    await evalIn((t) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title: t } }), TEST_PAGE);
+    await sleep(3000);
+    await evalIn(() => [...document.querySelectorAll('.roam-article a')].find((a) => /\.txt\.enc/.test(decodeURIComponent(a.href)))?.click());
+    await sleep(8000);
+    log('PROBE after Roam\'s own link click:', found() || 'nothing', '| windows:', windows(), '| toasts:', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-toast')].map((t) => t.innerText.slice(0, 100)))));
+    await openAllFiles();
   }
 
   // ---- kept on the device ----
