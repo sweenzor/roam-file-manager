@@ -936,7 +936,8 @@ function stillOf(r, wanted, make) {
   if (!p) {
     p = (async () => {
       try {
-        const saved = await getStill(r.key).catch(() => void 0);
+        const keep = !isEncrypted(r.key);
+        const saved = keep ? await getStill(r.key).catch(() => void 0) : void 0;
         if (saved && !(saved.startsWith("text:") && !saved.slice(5).trim())) {
           const l = lookOfStored(saved);
           looks.set(r.key, l);
@@ -948,7 +949,7 @@ function stillOf(r, wanted, make) {
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return void 0;
           const l = await make();
           looks.set(r.key, l);
-          if (l) putStill(r.key, "picture" in l ? l.picture : `text:${l.text}`).catch(() => {
+          if (l && keep) putStill(r.key, "picture" in l ? l.picture : `text:${l.text}`).catch(() => {
           });
           return l;
         } finally {

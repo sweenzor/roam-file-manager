@@ -156,6 +156,18 @@ ones, as in any graph. This needs Roam's desktop app: a browser doesn't have a l
 | **Mentions, sort, search, thumbnails, previews** | As in any graph. |
 | **0 mentions and deleting** | As in any graph: a file that no block holds shows 0 mentions, and a deleted file is removed from your computer. |
 
+## Encrypted graphs
+
+In an encrypted graph Roam stores every file encrypted, so its address in Roam's file storage gives
+nothing to show. File Manager asks Roam for the file itself, which Roam decrypts with your graph's
+password, and shows thumbnails and previews as in any graph.
+
+![Thumbnails in an encrypted graph: floor plans, paint and worktop samples, a chart, a PDF quote and a spreadsheet's first lines](https://raw.githubusercontent.com/sweenzor/roam-file-manager/27ab0b3a2cd649449f0dce3f918d00268de1b3c0/docs/images/encrypted.png)
+
+Each file is read whole to decrypt it, so a large video takes a moment before it plays, and files over
+60 MB keep their icon. The thumbnails are kept only while Roam is open, never on your device, so
+they're made again after Roam restarts.
+
 ## Good to know
 
 <details>
@@ -217,7 +229,7 @@ app saved in it, or its first lines. Each picture is made once and kept on your 
 File sizes, upload dates, the pictures made of videos, photos and documents, and the list of files File Manager has seen are kept on your
 device, so each computer you use builds its own. Nothing is written to your graph, and nothing is sent
 anywhere except to Roam's own file storage, to read a file's size and date and to delete the files you
-confirm. In a local graph it reads the files where Roam's desktop app shows them to Roam, for their
+confirm. In an encrypted graph the pictures made of its files stay in Roam's window and aren't kept. In a local graph it reads the files where Roam's desktop app shows them to Roam, for their
 sizes, and nothing leaves your computer.
 </details>
 

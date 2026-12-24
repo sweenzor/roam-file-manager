@@ -154,7 +154,8 @@ const previewable = (r: Row) => (plainPicture(r) || lookWay(r) !== null) && (!is
 // An encrypted graph's storage holds every file encrypted (".enc" after its name), so its address gives
 // nothing to draw. Roam's roamAlphaAPI.file.get gives the file back decrypted (measured 2026-12-24). The
 // decrypted file is kept in this window as a blob: address while it is in use, up to OPENED_MAX bytes in
-// all, the least recently used let go first. Looks made of it are kept on the device like any other.
+// all, the least recently used let go first. Looks made of it are kept in this window only, never on the
+// device, so they are made again after Roam restarts.
 const OPENED_MAX = 256 * 1024 * 1024, OPEN_WAIT = 60000;
 const opened = new Map<string, { url: string; size: number }>(); // least recently used first
 const opening = new Map<string, Promise<string | false>>();
@@ -253,7 +254,9 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
   if (!p) {
     p = (async () => {
       try {
-        const saved = await getStill(r.key).catch(() => undefined);
+        // what an encrypted graph's file looks like stays in this window: nothing decrypted is written to the device
+        const keep = !isEncrypted(r.key);
+        const saved = keep ? await getStill(r.key).catch(() => undefined) : undefined;
         // a text look with nothing in it (a web page read only to its first 8 KB, before) is made again
         if (saved && !(saved.startsWith('text:') && !saved.slice(5).trim())) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
         if (stillsRunning >= STILLS_AT_ONCE) await new Promise<void>((go) => stillsWaiting.push(go));
@@ -263,7 +266,7 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return undefined;
           const l = await make();
           looks.set(r.key, l);
-          if (l) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
+          if (l && keep) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
           return l;
         } finally { stillsRunning--; stillsWaiting.pop()?.(); }
       } finally { stillsPending.delete(r.key); stillsWanted.delete(r.key); }

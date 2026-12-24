@@ -9,7 +9,8 @@
 // roam.mjs), uploads a picture, a HEIC photo, a PDF and a text file to a test page, and checks: they are
 // listed with their own names and sizes; their thumbnails, the hover preview, the tiles and the delete
 // confirmation show the decrypted file (a pixel of the picture is compared); the small copies are kept
-// on the device, so opening Files again decrypts nothing. Then it removes its files and page again.
+// while Roam is open (never on the device), so opening Files again decrypts nothing. Then it removes its
+// files and page again.
 // Writes RESULTS.md and PNG screenshots to $OUT/encrypted.
 //
 // Credentials as in run.mjs: from the environment only, never logged, no picture before the graph is open.
@@ -213,7 +214,7 @@ try {
     await waitFor('the thumbnails again', async () => /^picture \d/.test(await thumbOf(NAMES.picture)) && /^picture \d/.test(await thumbOf(NAMES.pdf)), 20000).catch(() => {});
     await sleep(1500);
     const n = (await countGets()) - before;
-    check('opening Files again decrypts nothing: the small copies are kept on the device', /^picture \d/.test(await thumbOf(NAMES.picture)) && n === 0, `file.get called ${n} times`);
+    check('opening Files again decrypts nothing: the small copies are kept while Roam is open', /^picture \d/.test(await thumbOf(NAMES.picture)) && n === 0, `file.get called ${n} times`);
   } else log('note: roamAlphaAPI.file.get could not be watched; the device copy check is skipped');
   await closeAllFiles();
 } catch (e) {
