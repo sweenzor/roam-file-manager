@@ -231,6 +231,24 @@ try {
     log('PROBE <a target=_blank> blob pdf ->', JSON.stringify(r2), JSON.stringify(await targets()), procs());
     // how Roam itself opens a picture in a block: what does a click on it do?
     log('PROBE electron', JSON.stringify(await evalIn(() => ({ ua: navigator.userAgent.slice(-80), keys: Object.keys(window).filter((k) => /electron|roamElectron|ipc|desktop/i.test(k)).slice(0, 20) }))));
+    // what Roam itself does with an encrypted file in a block: the text file's link, the picture, the PDF
+    const dl = () => execFileSync('sh', ['-c', 'ls -la ~/Downloads 2>/dev/null | tail -n +4 | cut -c30- || true; ls -t ~/.config/"Roam Research"/ 2>/dev/null | head -3'], { encoding: 'utf8' });
+    await closeAllFiles();
+    await evalIn((t) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title: t } }), TEST_PAGE);
+    await sleep(4000);
+    log('PROBE page blocks', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.roam-article .rm-block-text, .roam-article .rm-block__input')].map((b) => b.innerHTML.replace(/https:\/\/[^"]+/g, 'URL').slice(0, 260)))));
+    await evalIn(() => { const a = [...document.querySelectorAll('.roam-article a')].find((a) => /shopping/.test(a.textContent) || /txt/.test(a.href)); a?.click(); return a?.outerHTML.slice(0, 200); }).then((h) => log('PROBE clicked link', h?.replace(/https:\/\/[^"]+/g, 'URL')));
+    await sleep(4000);
+    log('PROBE after link click', JSON.stringify(await targets()), procs(), dl(), JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-overlay, .bp3-dialog, .bp3-toast')].map((e) => e.className + ' ' + e.innerText.slice(0, 80)))));
+    await roam.page.keyboard.press('Escape');
+    const img = await evalIn(() => { const i = document.querySelector('.roam-article img.rm-inline-img, .roam-article .rm-inline-img img, .roam-article img'); return i ? { src: i.src.slice(0, 30), cls: i.className } : null; });
+    log('PROBE block picture', JSON.stringify(img));
+    await evalIn(() => document.querySelector('.roam-article img.rm-inline-img, .roam-article img')?.click());
+    await sleep(3000);
+    log('PROBE after picture click', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.bp3-overlay, .bp3-dialog, .rm-image-zoom, [class*="zoom"], [class*="lightbox"]')].map((e) => `${e.className} imgs:${[...e.querySelectorAll('img')].map((i) => i.src.slice(0, 20)).join(',')}`))), procs(), dl());
+    await roam.page.keyboard.press('Escape');
+    log('PROBE pdf', JSON.stringify(await evalIn(() => [...document.querySelectorAll('.roam-article iframe, .roam-article .rm-pdf, .roam-article [class*="pdf"]')].map((e) => `${e.tagName} ${e.className} ${(e.src || '').slice(0, 30)}`).slice(0, 6))));
+    await openAllFiles();
     for (const p of roam.browser.contexts()[0].pages()) if (p !== roam.page) { log('PROBE other page', p.url().slice(0, 60)); await p.close().catch(() => {}); }
   }
 
