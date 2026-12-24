@@ -209,7 +209,7 @@ try {
   // ---- a click on the name saves the file decrypted, as Roam's own link to it does ----
   {
     const downloads = path.join(os.homedir(), 'Downloads');
-    const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.', 'getwindowname', '%@'], { encoding: 'utf8' }).trim().split('\n').join(' | '); } catch { return '?'; } };
+    const windows = () => { try { return execFileSync('xdotool', ['search', '--name', '.', 'getwindowname', '%@'], { encoding: 'utf8' }).trim().split('\n').join(' | '); } catch { return '?'; } };
     const saved = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads) : []);
     await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.text]);
     await waitFor('the saved file', () => saved().includes(NAMES.text), 15000).catch(() => {});
@@ -218,8 +218,8 @@ try {
     check('a click on an encrypted file\'s name saves it, decrypted, under its own name', ok, ok ? `~/Downloads/${NAMES.text}` : `Downloads: ${saved().join(', ') || 'nothing'}; windows: ${windows()}`);
     if (fs.existsSync(file)) fs.rmSync(file);
     // PROBE (temporary): where a download goes, ours and Roam's own (its link to the file in the block)
-    const found = () => { try { return execFileSync('sh', ['-c', 'find / -xdev \\( -name "*shopping-list*" -o -name "*.crdownload" \\) -mmin -3 2>/dev/null | grep -v real-roam/samples | head'], { encoding: 'utf8' }).trim(); } catch { return '?'; } };
-    log('PROBE after our click:', found() || 'nothing', '| roam.log download lines:', (() => { try { return execFileSync('sh', ['-c', `grep -ciE "download" "${roam.logDir}/roam.log" || true`], { encoding: 'utf8' }).trim(); } catch { return '?'; } })());
+    const found = () => { try { return execFileSync('sh', ['-c', 'find /home /tmp /root -xdev \\( -name "*shopping-list*" -o -name "*.crdownload" \\) -mmin -3 2>/dev/null | grep -v real-roam/samples | head'], { encoding: 'utf8' }).trim(); } catch { return '?'; } };
+    log('PROBE after our click:', found() || 'nothing', '| roam.log download lines:', (() => { try { return execFileSync('sh', ['-c', `grep -iE "download|save" "${roam.logDir}/roam.log" | sed -E "s#https?://[^ ]+#URL#g; s#[[:alnum:]._%+-]+@[[:alnum:].-]+#EMAIL#g" | cut -c1-200 | tail -5 || true`], { encoding: 'utf8' }).trim(); } catch { return '?'; } })());
     await closeAllFiles();
     await evalIn((t) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title: t } }), TEST_PAGE);
     await sleep(3000);
