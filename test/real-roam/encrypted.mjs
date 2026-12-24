@@ -1,143 +1,230 @@
-// Probe: what Roam gives an extension for a file in an ENCRYPTED hosted graph (issue #19).
-// Signs in, opens (or makes) the encrypted test graph, uploads a small picture, and logs what the
-// stored address holds and what roamAlphaAPI.file.get returns for it. Logs only; text that looks like
-// an email is blanked before it is logged.
+// End-to-end run of the built extension in an ENCRYPTED hosted graph of Roam's real desktop app (the
+// Linux build, under Xvfb), signed in to the test account (issue #19). An encrypted graph's storage holds
+// every upload encrypted (`<id>.<ext>.enc`), so its address gives nothing to draw; Files reads the
+// decrypted file through roamAlphaAPI.file.get.
 //
 //   DISPLAY=:99 ROAM_EMAIL=… ROAM_PASSWORD=… node test/real-roam/encrypted.mjs
+//
+// Opens the account's encrypted test graph (and makes it the first time: see openEncryptedGraph in
+// roam.mjs), uploads a picture, a HEIC photo, a PDF and a text file to a test page, and checks: they are
+// listed with their own names and sizes; their thumbnails, the hover preview, the tiles and the delete
+// confirmation show the decrypted file (a pixel of the picture is compared); the small copies are kept
+// on the device, so opening Files again decrypts nothing. Then it removes its files and page again.
+// Writes RESULTS.md and PNG screenshots to $OUT/encrypted.
+//
+// Credentials as in run.mjs: from the environment only, never logged, no picture before the graph is open.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { roam, log, sleep, evalIn, launchRoam, killRoam, waitFor, signIn, APP_URL } from './roam.mjs';
+import { execFileSync } from 'node:child_process';
+import {
+  roam, log, sleep, evalIn, serve, stopServing, launchRoam, killRoam, waitFor, shot, signIn,
+  loadDevExtension, extensionLoaded, openEncryptedGraph, encryptionPassword, ENCRYPTED_GRAPH,
+} from './roam.mjs';
 
 const EMAIL = process.env.ROAM_EMAIL, PASSWORD = process.env.ROAM_PASSWORD;
 delete process.env.ROAM_EMAIL; delete process.env.ROAM_PASSWORD;
-const GRAPH = process.env.ENC_GRAPH || 'rfm-encrypted-test';
-// The graph's encryption password: made from the account's password, so it is as secret as that
-const ENC_PASSWORD = crypto.createHash('sha256').update(`rfm-encrypted-graph:${PASSWORD}`).digest('base64url').slice(0, 24);
-const OUT = path.resolve(process.env.OUT || 'real-roam-out');
+
+const RUN = Date.now().toString(36);
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const OUT = path.resolve(process.env.OUT || 'real-roam-out', 'encrypted');
+const TEST_PAGE = 'File Manager encrypted test';
+const PREFIX = 'rfm-enc-';
+const NAMES = { picture: `${PREFIX}${RUN}-swatch.png`, heic: `${PREFIX}${RUN}-meadow.heic`, pdf: `${PREFIX}${RUN}-tile-order.pdf`, text: `${PREFIX}${RUN}-shopping-list.txt` };
 fs.mkdirSync(OUT, { recursive: true });
-roam.out = OUT; roam.logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'enc-'));
+const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'real-roam-enc-'));
+roam.out = OUT; roam.logDir = WORK;
+const DIST = path.join(WORK, 'dist');
+fs.mkdirSync(DIST);
+for (const f of ['extension.js', 'README.md']) fs.copyFileSync(path.join(ROOT, f), path.join(DIST, f));
 
-const redact = (s) => String(s).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '***').split(ENC_PASSWORD).join('***');
-const say = (...a) => log(...a.map((x) => redact(typeof x === 'string' ? x : JSON.stringify(x))));
-const screen = () => evalIn(() => {
-  const leaf = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.children.length === 0 && e.textContent.trim()).map((e) => e.textContent.trim().slice(0, 60));
-  return {
-    hash: location.hash,
-    inputs: [...document.querySelectorAll('input, textarea, select')].map((i) => `${i.tagName.toLowerCase()}[type=${i.type}][name=${i.name}][ph=${i.placeholder}][checked=${i.checked}]`),
-    buttons: [...document.querySelectorAll('button, .bp3-button, [role=button], a')].map((b) => b.textContent.trim().slice(0, 40)).filter(Boolean).slice(0, 40),
-    labels: leaf('label, .bp3-control, .bp3-radio, .bp3-checkbox, .bp3-switch, h1, h2, h3, h4, h5, .bp3-callout, .bp3-dialog *').slice(0, 60),
-    api: !!window.roamAlphaAPI?.data?.q, graph: window.roamAlphaAPI?.graph?.name ?? null, type: window.roamAlphaAPI?.graph?.type ?? null,
-  };
-}).catch((e) => `unreadable: ${e.message}`);
-const clickText = (re) => evalIn((src) => {
-  const re = new RegExp(src, 'i');
-  const el = [...document.querySelectorAll('button, .bp3-button, [role=button], a, label, span, div')].find((e) => re.test(e.textContent.trim()) && e.textContent.trim().length < 60 && (e.children.length === 0 || /BUTTON|A|LABEL/.test(e.tagName)));
-  el?.click(); return el ? `${el.tagName} ${el.textContent.trim()}` : null;
-}, re.source);
-
-const graphOpen = () => evalIn((g) => !!(window.roamAlphaAPI?.data?.q && window.roamAlphaAPI.graph?.name === g && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display')), GRAPH);
-
-/** Types the encryption password into every password field Roam shows; then, unless `submit` is false,
- *  presses the button under them (Roam's unlock screen: a Password field and "Continue"). */
-async function answerPassword(label, submit = true) {
-  const fields = roam.page.locator('input[type="password"]');
-  const n = await fields.count();
-  if (!n) return false;
-  say(`${label}: ${n} password fields`);
-  for (let i = 0; i < n; i++) await fields.nth(i).fill(ENC_PASSWORD);
-  await sleep(300);
-  if (!submit) return true;
-  const b = roam.page.locator('button, .bp3-button', { hasText: /^(Continue|Unlock( Graph)?)$/ });
-  if (await b.count()) { await b.first().click(); say(`${label}: pressed`, await b.first().textContent().catch(() => '?')); } else await fields.nth(n - 1).press('Enter');
-  await sleep(5000);
-  say(`${label}: then`, await screen(), await evalIn(() => [...document.querySelectorAll('.bp3-callout, .bp3-toast-message, [class*="error"], .bp3-intent-danger')].map((e) => e.textContent.trim().slice(0, 120)).filter(Boolean)).catch(() => ''));
-  return true;
+const checks = [];
+const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok, detail }); log(ok ? 'PASS' : 'FAIL', name, detail); };
+function writeResults(extra = '') {
+  const pass = checks.length > 0 && checks.every((c) => c.ok) && !extra;
+  const roamVersion = (() => { try { return execFileSync('dpkg-query', ['-W', '-f=${Version}', 'roam-research'], { encoding: 'utf8' }); } catch { return '?'; } })();
+  fs.writeFileSync(path.join(OUT, 'RESULTS.md'), [
+    `# Real Roam, encrypted graph: ${pass ? 'PASS' : 'FAIL'}`, '',
+    `Roam desktop ${roamVersion} (Linux, Xvfb), encrypted hosted graph \`${ENCRYPTED_GRAPH}\`. Commit ${(process.env.COMMIT || process.env.GITHUB_SHA || 'local').slice(0, 7)}.`, '',
+    extra ? `**Stopped early:** ${extra}\n` : '',
+    '| Check | Result |', '|---|---|',
+    ...checks.map((c) => `| ${c.name}${c.detail ? ` (${c.detail})` : ''} | ${c.ok ? 'PASS' : '**FAIL**'} |`), '',
+  ].join('\n'));
+  return pass;
 }
 
-async function openOrMake() {
-  await roam.page.goto(`${APP_URL}/${GRAPH}`);
-  for (let t = 0; t < 40; t++) {
-    await sleep(3000);
-    if (await graphOpen().catch(() => false)) return 'opened';
-    if (await answerPassword('open')) continue;
-    const s = await screen();
-    if (t % 3 === 0) say('opening', s);
-    if (typeof s === 'object' && /do(es)? not (exist|have)|not found|no access|permission/i.test(JSON.stringify(s.labels))) break;
-    if (t > 15) break;
+const VIEW = '.rfm-view', ROW = `${VIEW} .rm-pages-row:not(.rm-pages-row-header)`, DIALOG = '.confirmation-content-dialog';
+const openAllFiles = async () => {
+  await evalIn(() => window.roamAlphaAPI.ui.leftSidebar.open());
+  await waitFor('the Files row', extensionLoaded, 10000);
+  await evalIn(() => document.querySelector('.rm-left-sidebar__files').click());
+  await waitFor('the Files list', () => evalIn((v) => !!document.querySelector(v), VIEW), 10000);
+};
+const closeAllFiles = async () => {
+  await evalIn(() => document.querySelector('.rm-left-sidebar__daily-notes').click());
+  await waitFor('the list to close', () => evalIn((v) => !document.querySelector(v), VIEW), 10000);
+};
+const rows = () => evalIn((ROW) => [...document.querySelectorAll(ROW)].map((r) => ({
+  name: r.querySelector('.rm-pages-title-text')?.textContent.trim(),
+  type: r.querySelector('.rfm-col-type')?.textContent.trim(),
+  size: r.querySelector('.rfm-col-size')?.textContent.trim(),
+  mentions: r.querySelector('.rfm-col-mentions')?.textContent.trim(),
+})), ROW);
+const mine = (list) => list.filter((r) => r.name?.startsWith(`${PREFIX}${RUN}`));
+/** What the thumbnail of `name` shows, in its list row or its tile: a drawn picture, lines of text, or its icon. */
+const thumbOf = (name, grid = false) => evalIn(([VIEW, name, grid]) => {
+  const items = grid ? [...document.querySelectorAll(`${VIEW} .rfm-tile`)] : [...document.querySelectorAll(`${VIEW} .rm-pages-row:not(.rm-pages-row-header)`)];
+  const el = items.find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name);
+  if (!el) return 'no such file';
+  const text = el.querySelector('.rfm-text');
+  if (text) return `text: ${text.textContent.slice(0, 40)}`;
+  const img = el.querySelector(grid ? '.rfm-tile-pic img' : 'img');
+  if (img) return img.complete && img.naturalWidth > 0 ? `picture ${img.naturalWidth}x${img.naturalHeight} ${img.src.slice(0, 5)}` : 'picture not drawn';
+  return 'icon';
+}, [VIEW, name, grid]);
+/** The colour (r,g,b) an eighth of the way into the picture `selector`: the swatch's red there. */
+const pixelOf = (selector) => evalIn((selector) => {
+  const img = document.querySelector(selector);
+  if (!img?.naturalWidth) return null;
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  return [...x.getImageData(Math.floor(c.width / 8), Math.floor(c.height / 8), 1, 1).data.slice(0, 3)];
+}, selector);
+const isRed = (p) => !!p && p[0] > 180 && p[1] < 90 && p[2] < 90;
+const rowSel = (name) => evalIn(([ROW, name]) => {
+  const all = [...document.querySelectorAll(ROW)];
+  const i = all.findIndex((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name);
+  if (i >= 0) all[i].setAttribute('data-rfm-test', name);
+  return i >= 0;
+}, [ROW, name]).then(() => `${ROW}[data-rfm-test="${name}"]`);
+/** How many times roamAlphaAPI.file.get has been called since it was first watched (null when it can't be watched). */
+const countGets = () => evalIn(() => {
+  const f = window.roamAlphaAPI.file;
+  if (!f.__rfmGets) {
+    const get = f.get;
+    try { f.get = (...a) => { f.__rfmGets.n++; return get.apply(f, a); }; f.__rfmGets = { n: 0 }; } catch { return null; }
+    if (f.get === get) return null;
   }
-  // Not there yet: make it from the graph list
-  say('graph did not open; going to the graph list to make it');
-  await roam.page.goto(`${APP_URL}`);
-  await sleep(6000);
-  say('graph list', await screen());
-  say('clicked', await clickText(/^(\+ ?)?(create new (graph|database)|new graph|create graph|create a new graph)$/));
-  await sleep(3000);
-  say('new-graph form', await screen());
-  await roam.page.locator('input[placeholder="New Hosted Graph Name"]').fill(GRAPH);
-  await sleep(300);
-  say('checkbox', await evalIn(() => [...document.querySelectorAll('input[type=checkbox]')].map((c) => (c.closest('label')?.innerText ?? c.parentElement?.innerText ?? '').trim().slice(0, 120))));
-  // the one checkbox of the form is the encryption one (logged above)
-  await roam.page.locator('input[type=checkbox]').last().check({ force: true }).catch((e) => say('check failed', e.message.split('\n')[0]));
-  await sleep(1000);
-  say('form after ticking', await screen());
-  await answerPassword('new graph form', false);
-  say('create clicked', await clickText(/^create (hosted|encrypted)( hosted)? graph$/));
-  for (let t = 0; t < 40; t++) {
-    await sleep(3000);
-    if (await graphOpen().catch(() => false)) return 'made';
-    if (await answerPassword(`after create ${t}`)) continue;
-    if (t % 3 === 0) say('after create', await screen());
+  return f.__rfmGets.n;
+});
+
+/** Deletes this test's page and every rfm-enc- upload of the graph, this run's and any an earlier run left. */
+const cleanUp = () => evalIn(async ([title, prefix]) => {
+  const api = window.roamAlphaAPI; let n = 0;
+  const uid = api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', title);
+  if (uid) await api.data.page.delete({ page: { uid } });
+  for (const f of await api.file.list().catch(() => [])) {
+    if (!(f.filename ?? '').startsWith(prefix)) continue;
+    try { await api.file.delete({ url: f.url }); n++; } catch { /* gone already */ }
   }
-  throw new Error('the encrypted graph neither opened nor was made');
-}
+  return n;
+}, [TEST_PAGE, PREFIX]);
 
-async function probe() {
-  const info = await evalIn(async () => {
-    const api = window.roamAlphaAPI, out = { graph: api.graph, fileKeys: Object.keys(api.file ?? {}) };
-    out.isEncrypted = api.graph?.isEncrypted ?? api.graph?.encrypted ?? null;
-    // a 64x48 picture
-    const c = document.createElement('canvas'); c.width = 64; c.height = 48;
-    const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 64, 48); g.fillStyle = '#36c'; g.fillRect(16, 12, 32, 24);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
-    out.uploadedBytes = blob.size;
-    const md = await api.file.upload({ file: new File([blob], `rfm-enc-probe-${Date.now()}.png`, { type: 'image/png' }), toast: { hide: true } });
-    out.markdown = md;
-    const url = md.match(/https?:\/\/[^\s)}\]]+/)?.[0];
-    out.url = url;
-    try {
-      const r = await fetch(url); const b = new Uint8Array(await r.arrayBuffer());
-      out.raw = { status: r.status, type: r.headers.get('content-type'), bytes: b.length, head: [...b.slice(0, 8)].map((x) => x.toString(16)).join(' ') };
-    } catch (e) { out.raw = String(e); }
-    try { const r = await fetch(url.replace(/\?.*$/, '')); out.meta = await r.json(); } catch (e) { out.meta = String(e); }
-    const t0 = performance.now();
-    try {
-      const f = await api.file.get({ url });
-      const b = new Uint8Array(await f.arrayBuffer());
-      out.get = { ms: Math.round(performance.now() - t0), ctor: f?.constructor?.name, name: f.name, type: f.type, bytes: b.length, head: [...b.slice(0, 8)].map((x) => x.toString(16)).join(' ') };
-      const bmp = await createImageBitmap(f).catch((e) => String(e));
-      out.get.decoded = typeof bmp === 'string' ? bmp : `${bmp.width}x${bmp.height}`;
-    } catch (e) { out.get = `threw: ${e?.message ?? e}`; }
-    // file.list: what it says about encrypted files
-    try { const l = await api.file.list(); out.list = { n: l.length, sample: l.filter((x) => x.url === url || /enc/.test(x.url)).slice(0, 3) }; } catch (e) { out.list = `threw: ${e?.message ?? e}`; }
-    // clean up the probe file
-    try { await api.file.delete({ url }); out.deleted = true; } catch (e) { out.deleted = `threw: ${e?.message ?? e}`; }
-    return out;
-  });
-  say('PROBE', info);
-}
-
+let failed = '';
 try {
+  serve(DIST);
   await launchRoam();
   await signIn(EMAIL, PASSWORD);
-  const how = await openOrMake();
-  roam.signedIn = true;
-  say('encrypted graph', how, await screen());
-  await probe();
+  const how = await openEncryptedGraph(encryptionPassword(PASSWORD), { make: true });
+  check('the encrypted test graph opens with its password', true, how);
+  check('Roam says the graph is encrypted', await evalIn(() => window.roamAlphaAPI.graph?.isEncrypted === true));
+  await loadDevExtension();
+  check('loads through Roam Depot developer mode', await extensionLoaded());
+  log('earlier runs\' files removed:', await cleanUp());
+
+  // ---- the test files on a test page ----
+  const dir = path.join(import.meta.dirname, 'samples');
+  const samples = { [NAMES.heic]: 'meadow.heic', [NAMES.pdf]: 'tile-order.pdf', [NAMES.text]: 'shopping-list.txt' };
+  const made = await evalIn(async ([title, picture, samples]) => {
+    const api = window.roamAlphaAPI;
+    const pageUid = api.util.generateUID();
+    await api.data.page.create({ page: { title, uid: pageUid } });
+    // a swatch: red with a blue square in the middle
+    const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+    const x = c.getContext('2d'); x.fillStyle = '#cc3333'; x.fillRect(0, 0, 320, 240); x.fillStyle = '#3366cc'; x.fillRect(80, 60, 160, 120);
+    const files = [new File([await new Promise((r) => c.toBlob(r, 'image/png'))], picture, { type: 'image/png' }),
+      ...samples.map(([name, b64]) => new File([Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))], name))];
+    const urls = {};
+    for (const [order, file] of files.entries()) {
+      const md = await api.file.upload({ file, toast: { hide: true } });
+      urls[file.name] = md.match(/https:\/\/firebasestorage[^\s)}]+/)[0];
+      await api.data.block.create({ location: { 'parent-uid': pageUid, order }, block: { string: md.trim() } });
+    }
+    return { pageUid, urls };
+  }, [TEST_PAGE, NAMES.picture, Object.entries(samples).map(([name, f]) => [name, fs.readFileSync(path.join(dir, f)).toString('base64')])]);
+  const stored = Object.values(made.urls).map((u) => decodeURIComponent(u.split('/o/')[1].split('?')[0]).split('/').pop());
+  check('uploads to an encrypted graph are stored encrypted (.enc)', stored.every((n) => n.endsWith('.enc')), stored.join(', '));
+  const raw = await evalIn((url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => [...new Uint8Array(b).slice(0, 4)].map((n) => n.toString(16)).join(' ')), made.urls[NAMES.picture]);
+  check('what storage gives for the picture is not a PNG', raw !== '89 50 4e 47', raw);
+  const watched = (await countGets()) !== null;
+
+  // ---- the list ----
+  await openAllFiles();
+  await waitFor('the test files in the list', async () => mine(await rows()).length === 4, 30000);
+  const list = mine(await rows());
+  check('listed with their own names, sizes and mentions', list.length === 4 && list.every((r) => r.size && r.mentions === '1'), JSON.stringify(list));
+  check('types come from the name, not .enc', list.find((r) => r.name === NAMES.pdf)?.type === 'PDF' && list.find((r) => r.name === NAMES.picture)?.type === 'PNG', list.map((r) => r.type).join(' '));
+  for (const [what, name] of [['the picture', NAMES.picture], ['the HEIC photo', NAMES.heic], ['the PDF', NAMES.pdf]]) {
+    await waitFor(`the thumbnail of ${what}`, async () => /^picture \d/.test(await thumbOf(name)), 60000).catch(() => {});
+    const t = await thumbOf(name);
+    check(`the list shows ${what} decrypted`, /^picture \d/.test(t), t);
+  }
+  const pictureRow = await rowSel(NAMES.picture);
+  const thumbPixel = await pixelOf(`${pictureRow} img`);
+  check('the picture\'s thumbnail has its colours (decrypted, not noise)', isRed(thumbPixel), JSON.stringify(thumbPixel));
+  // hover: the picture larger, from the decrypted file
+  const at = await evalIn((sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, `${pictureRow} .rfm-still`);
+  if (at) await roam.page.mouse.move(at.x, at.y);
+  await waitFor('the preview', () => evalIn(() => { const i = document.querySelector('.rfm-preview img'); return !!(i?.complete && i.naturalWidth); }), 20000).catch(() => {});
+  const preview = await evalIn(() => { const i = document.querySelector('.rfm-preview img'); return i ? { w: i.naturalWidth, h: i.naturalHeight, src: i.src.slice(0, 5) } : null; });
+  check('the hover preview shows the whole picture, decrypted', preview?.w === 320 && preview.src === 'blob:', JSON.stringify(preview));
+  check('the preview has the picture\'s colours', isRed(await pixelOf('.rfm-preview img')));
+  await shot('encrypted-list-preview');
+  await roam.page.mouse.move(1190, 760);
+  await sleep(500);
+
+  // ---- tiles ----
+  await roam.page.click(`${VIEW} .rfm-grid-button`);
+  await waitFor('every test file drawn in its tile', async () => {
+    const t = await Promise.all(Object.values(NAMES).map((n) => thumbOf(n, true)));
+    return t.every((x) => x.startsWith('text:') || /^picture \d/.test(x));
+  }, 60000).catch(() => {});
+  const tiles = {}; for (const n of Object.values(NAMES)) tiles[n.slice(PREFIX.length + RUN.length + 1)] = await thumbOf(n, true);
+  check('the tiles show every file decrypted (the text file its lines)', Object.entries(tiles).every(([n, t]) => (n.endsWith('.txt') ? t.startsWith('text: Hardware store') : /^picture \d/.test(t))), JSON.stringify(tiles));
+  await shot('encrypted-tiles');
+  await roam.page.click(`${VIEW} .rfm-grid-button`);
+  await sleep(800);
+
+  // ---- the delete confirmation: cancelled ----
+  await evalIn((sel) => document.querySelector(`${sel} input[type=checkbox]`)?.click(), await rowSel(NAMES.picture));
+  await roam.page.click(`${VIEW} .bp3-icon-trash`);
+  await waitFor('the confirmation', () => evalIn((d) => !!document.querySelector(d), DIALOG), 5000);
+  await waitFor('the picture in the confirmation', () => evalIn((d) => { const i = document.querySelector(`${d} img`); return !!(i?.complete && i.naturalWidth); }, DIALOG), 20000).catch(() => {});
+  check('the confirmation shows the picture decrypted', isRed(await pixelOf(`${DIALOG} img`)));
+  await shot('encrypted-confirm');
+  await evalIn((d) => document.querySelector(`${d} .cancel-button`).click(), DIALOG);
+  await sleep(1000);
+
+  // ---- kept on the device ----
+  if (watched) {
+    const before = await countGets();
+    await closeAllFiles();
+    await openAllFiles();
+    await waitFor('the thumbnails again', async () => /^picture \d/.test(await thumbOf(NAMES.picture)) && /^picture \d/.test(await thumbOf(NAMES.pdf)), 20000).catch(() => {});
+    await sleep(1500);
+    const n = (await countGets()) - before;
+    check('opening Files again decrypts nothing: the small copies are kept on the device', /^picture \d/.test(await thumbOf(NAMES.picture)) && n === 0, `file.get called ${n} times`);
+  } else log('note: roamAlphaAPI.file.get could not be watched; the device copy check is skipped');
+  await closeAllFiles();
 } catch (e) {
-  say('FAILED', e.message, await screen());
-  process.exitCode = 1;
+  failed = e.message.split('\n')[0];
+  log('ERROR', e.message);
+  await shot('encrypted-error');
 } finally {
+  try { if (roam.page && roam.signedIn) log('files removed:', await cleanUp()); } catch (e) { log('cleanup failed', e.message.split('\n')[0]); }
   await killRoam('SIGTERM').catch(() => {});
+  stopServing();
 }
+const pass = writeResults(failed);
+log(pass ? 'PASS' : 'FAIL');
+process.exit(pass ? 0 : 1);

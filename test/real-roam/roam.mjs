@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import crypto from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
@@ -233,4 +234,57 @@ export async function loadDevExtension() {
   await page.locator('.bp3-dialog button', { hasText: 'Load remote extension' }).click();
   await waitFor('the Files row in the left sidebar', extensionLoaded, 30000);
   await dismissDialogs();
+}
+
+// ---------- the encrypted test graph ----------
+/** The test account's encrypted hosted graph (issue #19). Made by encrypted.mjs the first time. */
+export const ENCRYPTED_GRAPH = process.env.ENC_GRAPH || 'rfm-encrypted-test';
+/** Its encryption password, made from the account's password, so it is as secret as that and needs no secret of its own. */
+export const encryptionPassword = (accountPassword) => crypto.createHash('sha256').update(`rfm-encrypted-graph:${accountPassword}`).digest('base64url').slice(0, 24);
+const encryptedOpen = (graph) => evalIn((g) => !!(window.roamAlphaAPI?.data?.q && window.roamAlphaAPI.graph?.name === g
+  && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display')), graph);
+/** Opens the encrypted graph, typing its password on Roam's unlock screen (a Password field, then Continue).
+ *  With `make`, a graph that isn't there is made first: Create Graph on the graph list, its name, Encrypted,
+ *  the password twice, Create Hosted Graph. Returns 'opened' or 'made'. */
+export async function openEncryptedGraph(password, { graph = ENCRYPTED_GRAPH, make = false } = {}) {
+  const unlock = async () => {
+    const field = roam.page.locator('input[type="password"]');
+    if ((await field.count()) !== 1) return false;
+    await field.fill(password);
+    await sleep(300);
+    const go = roam.page.locator('button, .bp3-button', { hasText: /^Continue$/ });
+    if (await go.count()) await go.first().click(); else await field.press('Enter');
+    await sleep(3000);
+    return true;
+  };
+  const wait = async (tries) => {
+    for (let t = 0; t < tries; t++) {
+      if (await encryptedOpen(graph).catch(() => false)) return true;
+      if (!(await unlock().catch(() => false))) await sleep(2000);
+    }
+    return false;
+  };
+  await roam.page.goto(`${APP_URL}/${graph}`);
+  let how = 'opened';
+  if (!(await wait(30))) {
+    if (!make) throw new Error(`the encrypted graph ${graph} did not open`);
+    await roam.page.goto(APP_URL);
+    await waitFor('the graph list', () => evalIn(() => /hosted graphs/i.test(document.body.innerText)), 60000);
+    await roam.page.locator('button', { hasText: /^Create Graph$/ }).first().click();
+    const name = roam.page.locator('input[placeholder="New Hosted Graph Name"]');
+    await name.waitFor({ timeout: 10000 });
+    await name.fill(graph);
+    // the form's one checkbox: "Encrypted"; it adds the two password fields
+    await roam.page.locator('input[type=checkbox]').last().check({ force: true });
+    await roam.page.locator('input[placeholder="Encryption Password"]').fill(password);
+    await roam.page.locator('input[placeholder="Confirm Password"]').fill(password);
+    await sleep(300);
+    await roam.page.locator('button', { hasText: /^Create Hosted Graph$/ }).click();
+    if (!(await wait(40))) throw new Error(`the encrypted graph ${graph} was not made`);
+    how = 'made';
+  }
+  roam.signedIn = true;
+  await dismissDialogs();
+  log(`encrypted graph ${how}`);
+  return how;
 }

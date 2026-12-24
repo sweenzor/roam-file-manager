@@ -74,7 +74,7 @@ jobs:
           sudo apt-get install -y -qq "$deb" xvfb
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
 
-      - name: Probe the encrypted graph
+      - name: Run the extension in an encrypted graph
         if: steps.creds.outputs.ok == 'true'
         env:
           ROAM_EMAIL: ${{ secrets.ROAM_EMAIL }}
@@ -83,3 +83,7 @@ jobs:
           Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
           export DISPLAY=:99
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/encrypted.mjs
+
+      - name: Summary
+        if: always() && steps.creds.outputs.ok == 'true'
+        run: 'f="$OUT/encrypted/RESULTS.md"; [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; true'
