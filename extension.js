@@ -804,7 +804,6 @@ function pagesOf(r) {
 }
 var LOOK_MAX = 60 * 1024 * 1024;
 function lookWay(r) {
-  if (isEncrypted(r.key)) return null;
   const w = stillWay(r);
   if (w) return w;
   if (ZIP_DOC_EXTS.has(r.ext)) return "zip";
@@ -812,8 +811,66 @@ function lookWay(r) {
   if (isText(r)) return "text";
   return null;
 }
-var plainPicture = (r) => r.kind === "image" && !isEncrypted(r.key) && !lookWay(r);
-var previewable = (r) => plainPicture(r) || lookWay(r) !== null;
+var plainPicture = (r) => r.kind === "image" && !lookWay(r);
+var previewable = (r) => (plainPicture(r) || lookWay(r) !== null) && (!isEncrypted(r.key) || (r.size ?? 0) <= LOOK_MAX);
+var OPENED_MAX = 256 * 1024 * 1024;
+var OPEN_WAIT = 6e4;
+var opened = /* @__PURE__ */ new Map();
+var opening = /* @__PURE__ */ new Map();
+var openedBytes = 0;
+function decryptedSrc(r) {
+  const known = opened.get(r.key);
+  if (known) {
+    opened.delete(r.key);
+    opened.set(r.key, known);
+    return Promise.resolve(known.url);
+  }
+  let p = opening.get(r.key);
+  if (!p) {
+    p = (async () => {
+      let t = 0;
+      try {
+        const file = await Promise.race([
+          window.roamAlphaAPI.file.get({ url: r.url }),
+          new Promise((_, no) => {
+            t = window.setTimeout(() => no(new Error("timed out")), OPEN_WAIT);
+          })
+        ]);
+        const url = URL.createObjectURL(file);
+        opened.set(r.key, { url, size: file.size });
+        openedBytes += file.size;
+        for (const [k, o] of opened) {
+          if (openedBytes <= OPENED_MAX || k === r.key) break;
+          URL.revokeObjectURL(o.url);
+          opened.delete(k);
+          openedBytes -= o.size;
+        }
+        return url;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(t);
+        opening.delete(r.key);
+      }
+    })();
+    opening.set(r.key, p);
+  }
+  return p;
+}
+async function saveDecrypted(r) {
+  const src = await decryptedSrc(r);
+  if (!src) return;
+  const a = h("a", { href: src, download: r.name, style: { display: "none" } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+function forgetDecrypted() {
+  for (const o of opened.values()) URL.revokeObjectURL(o.url);
+  opened.clear();
+  openedBytes = 0;
+}
+var bytesSrc = (r) => isEncrypted(r.key) ? decryptedSrc(r) : Promise.resolve(srcOfRow(r));
 var STILL_MAX = 320;
 var STILL_WAIT = 15e3;
 var STILLS_AT_ONCE = 3;
@@ -858,8 +915,9 @@ function decodeStill(url) {
 var looks = /* @__PURE__ */ new Map();
 var lookOfStored = (s) => s.startsWith("text:") ? { text: s.slice(5) } : { picture: s };
 async function makeLook(r, way) {
-  if (way !== "video" && (r.size ?? 0) > LOOK_MAX) return false;
-  const src = srcOfRow(r);
+  if ((way !== "video" || isEncrypted(r.key)) && (r.size ?? 0) > LOOK_MAX) return false;
+  const src = await bytesSrc(r);
+  if (!src) return false;
   if (way === "video") {
     const s2 = await decodeStill(src);
     return s2 ? { picture: s2 } : false;
@@ -886,7 +944,8 @@ function stillOf(r, wanted, make) {
   if (!p) {
     p = (async () => {
       try {
-        const saved = await getStill(r.key).catch(() => void 0);
+        const keep = !isEncrypted(r.key);
+        const saved = keep ? await getStill(r.key).catch(() => void 0) : await new Promise((ok) => setTimeout(ok));
         if (saved && !(saved.startsWith("text:") && !saved.slice(5).trim())) {
           const l = lookOfStored(saved);
           looks.set(r.key, l);
@@ -898,7 +957,7 @@ function stillOf(r, wanted, make) {
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return void 0;
           const l = await make();
           looks.set(r.key, l);
-          if (l) putStill(r.key, "picture" in l ? l.picture : `text:${l.text}`).catch(() => {
+          if (l && keep) putStill(r.key, "picture" in l ? l.picture : `text:${l.text}`).catch(() => {
           });
           return l;
         } finally {
@@ -945,12 +1004,13 @@ function decodePicture(url) {
     img.src = url;
   });
 }
-var bigPicture = (r, max) => plainPicture(r) && r.size != null && r.size > max && r.size <= LOOK_MAX;
+var bigPicture = (r, max) => plainPicture(r) && (isEncrypted(r.key) ? (r.size ?? 0) <= LOOK_MAX : r.size != null && r.size > max && r.size <= LOOK_MAX);
 function pictureStill(r, wanted) {
   const known = looks.get(r.key);
   if (known !== void 0) return Promise.resolve(known);
   return stillOf(r, wanted, async () => {
-    const s = await decodePicture(srcOfRow(r));
+    const src = await bytesSrc(r);
+    const s = src && await decodePicture(src);
     return s ? { picture: s } : false;
   });
 }
@@ -1091,6 +1151,7 @@ var FilesView = class {
   /** Closes the delete confirmation, if it is open (on leaving the view and on unload). */
   closeDialog = null;
   destroy() {
+    forgetDecrypted();
     this.closeDialog?.();
     this.sortRun++;
     this.sorting = false;
@@ -1256,7 +1317,7 @@ var FilesView = class {
       cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key);
       this.updateHeader();
     } });
-    const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, "rfm-thumb") : bigPicture(r, THUMB_MAX) ? pictureStillEl(r, "rfm-thumb-icon") : lookWay(r) ? lookEl(r, "rfm-thumb-icon") : h("span", { class: "rfm-thumb-icon" }, icon(KIND_ICON[r.kind]));
+    const thumb = bigPicture(r, THUMB_MAX) ? pictureStillEl(r, "rfm-thumb-icon") : plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, "rfm-thumb") : lookWay(r) ? lookEl(r, "rfm-thumb-icon") : h("span", { class: "rfm-thumb-icon" }, icon(KIND_ICON[r.kind]));
     if (previewable(r)) this.previewOn(thumb, r);
     const n = r.uses.length;
     return h(
@@ -1289,8 +1350,7 @@ var FilesView = class {
       cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key);
       this.updateHeader();
     } });
-    const open2 = !isEncrypted(r.key) && r.size != null && r.size <= GRID_THUMB_MAX;
-    const pic = plainPicture(r) && open2 ? pictureEl(r, "", icon(KIND_ICON[r.kind])) : bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, "rfm-tile-look") : r.kind === "video" && previewable(r) ? h("video", { src: srcOfRow(r), preload: "none", playsinline: true }) : lookWay(r) && r.kind !== "video" ? lookEl(r, "rfm-tile-look", true) : icon(KIND_ICON[r.kind]);
+    const pic = bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, "rfm-tile-look") : plainPicture(r) && r.size != null && r.size <= GRID_THUMB_MAX ? pictureEl(r, "", icon(KIND_ICON[r.kind])) : r.kind === "video" && previewable(r) ? h("video", { src: isEncrypted(r.key) ? null : srcOfRow(r), preload: "none", playsinline: true }) : lookWay(r) && r.kind !== "video" ? lookEl(r, "rfm-tile-look", true) : icon(KIND_ICON[r.kind]);
     if (pic instanceof HTMLVideoElement) videoStillUrl(r, () => pic.isConnected).then((s) => {
       if (s) pic.poster = s;
       else if (s === false) pic.replaceWith(icon(KIND_ICON[r.kind]));
@@ -1298,14 +1358,23 @@ var FilesView = class {
     if (pic instanceof HTMLVideoElement) pic.addEventListener("error", () => pic.replaceWith(icon(KIND_ICON[r.kind])));
     const n = r.uses.length;
     const arm = () => {
-      if (pic instanceof HTMLVideoElement && pic.isConnected) pic.controls = true;
+      if (pic instanceof HTMLVideoElement && pic.isConnected && pic.getAttribute("src")) pic.controls = true;
     };
     if (pic instanceof HTMLVideoElement) pic.addEventListener("click", () => {
-      if (!pic.controls) {
+      if (pic.controls) return;
+      if (pic.getAttribute("src")) {
         arm();
         void pic.play().catch(() => {
         });
+        return;
       }
+      void decryptedSrc(r).then((src) => {
+        if (!src || !pic.isConnected || pic.getAttribute("src")) return;
+        pic.src = src;
+        arm();
+        void pic.play().catch(() => {
+        });
+      });
     });
     const picBox = h(
       "div",
@@ -1400,9 +1469,9 @@ var FilesView = class {
       h("div", { class: "bp3-popover bp3-minimal" }, h("div", { class: "bp3-popover-content" }, body))
     ));
     document.body.append(this.popover);
-    const opened = this.popover;
+    const opened2 = this.popover;
     setTimeout(() => {
-      if (this.popover === opened) document.addEventListener("mousedown", this.outside, true);
+      if (this.popover === opened2) document.addEventListener("mousedown", this.outside, true);
     });
   }
   // ---------- preview on hover: a picture, or a video that plays ----------
@@ -1437,17 +1506,21 @@ var FilesView = class {
     const video = r.kind === "video";
     if (video && looks.get(r.key) === false) return;
     if (!video && !plainPicture(r)) {
-      const asked = ++this.previewAsk;
+      const asked2 = ++this.previewAsk;
       void lookOf(r, () => el.isConnected).then((l) => {
-        if (!l || asked !== this.previewAsk || !el.isConnected || !el.matches(":hover")) return;
+        if (!l || asked2 !== this.previewAsk || !el.isConnected || !el.matches(":hover")) return;
         this.showPreviewOf(el, r, "picture" in l ? h("img", { class: "rfm-preview-img", src: l.picture, alt: "" }) : textEl(r, l.text, "rfm-preview-text"));
       });
       return;
     }
-    this.showPreviewOf(el, r, null);
+    if (!isEncrypted(r.key)) return this.showPreviewOf(el, r, null, srcOfRow(r));
+    const asked = ++this.previewAsk;
+    void decryptedSrc(r).then((src) => {
+      if (src && asked === this.previewAsk && el.isConnected && el.matches(":hover")) this.showPreviewOf(el, r, null, src);
+    });
   }
   previewAsk = 0;
-  showPreviewOf(el, r, look) {
+  showPreviewOf(el, r, look, src = "") {
     const a = el.getBoundingClientRect();
     const video = r.kind === "video";
     const right = window.innerWidth - a.right - 10 - 8, left = a.left - 10 - 8;
@@ -1462,7 +1535,7 @@ var FilesView = class {
       if (!onRight) box.style.left = `${Math.max(8, a.left - 10 - b.width)}px`;
       box.style.visibility = "";
     };
-    const media = look ?? (video ? h("video", { class: "rfm-preview-img rfm-preview-video", src: srcOfRow(r), autoplay: true, loop: true, playsinline: true, controls: true }) : h("img", { class: "rfm-preview-img", src: srcOfRow(r), alt: "" }));
+    const media = look ?? (video ? h("video", { class: "rfm-preview-img rfm-preview-video", src, autoplay: true, loop: true, playsinline: true, controls: true }) : h("img", { class: "rfm-preview-img", src, alt: "" }));
     if (media instanceof HTMLVideoElement) media.muted = true;
     if (media instanceof HTMLImageElement && media.complete && media.naturalWidth) requestAnimationFrame(place);
     else if (!(media instanceof HTMLImageElement || media instanceof HTMLVideoElement)) requestAnimationFrame(place);
@@ -1549,9 +1622,8 @@ var FilesView = class {
   dialogThumb(r) {
     const iconEl = () => h("span", { class: "rfm-delete-thumb rfm-thumb-icon" }, icon(KIND_ICON[r.kind]));
     let el;
-    if (isEncrypted(r.key)) el = iconEl();
+    if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, "rfm-delete-thumb rfm-thumb-icon");
     else if (plainPicture(r) && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = pictureEl(r, "rfm-delete-thumb", iconEl());
-    else if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, "rfm-delete-thumb rfm-thumb-icon");
     else if (lookWay(r)) el = lookEl(r, "rfm-delete-thumb rfm-thumb-icon");
     else el = iconEl();
     if (previewable(r)) this.previewOn(el, r);
@@ -1863,7 +1935,9 @@ var App = class {
   mount(host) {
     const state = loadState();
     this.view = new FilesView({
-      openFile: (r) => window.open(srcOfRow(r), "_blank", "noopener"),
+      // an encrypted graph's file is saved decrypted, as Roam does when its link in a block is clicked: its own
+      // address holds only the encrypted file, and Roam's desktop app opens addresses in the web browser
+      openFile: (r) => isEncrypted(r.key) ? void saveDecrypted(r) : window.open(srcOfRow(r), "_blank", "noopener"),
       openMentions: (r) => this.openMentions(r),
       deleteFiles: (rows) => this.deleteFiles(rows),
       dateTitle: (ms) => api().util.dateToPageTitle(new Date(ms)),

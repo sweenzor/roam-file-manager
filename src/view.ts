@@ -138,7 +138,6 @@ export type Look = { picture: string } | { text: string } | false;
 /** The largest file a look is made from: everything but a video is read whole. */
 const LOOK_MAX = 60 * 1024 * 1024;
 export function lookWay(r: Row): LookWay | null {
-  if (isEncrypted(r.key)) return null;
   const w = stillWay(r);
   if (w) return w;
   if (ZIP_DOC_EXTS.has(r.ext)) return 'zip';
@@ -147,9 +146,54 @@ export function lookWay(r: Row): LookWay | null {
   return null;
 }
 /** A picture the browser draws as it is (not one of the ones that need a look). */
-const plainPicture = (r: Row) => r.kind === 'image' && !isEncrypted(r.key) && !lookWay(r);
+const plainPicture = (r: Row) => r.kind === 'image' && !lookWay(r);
 /** Files with something to show larger when the pointer is on their thumbnail or icon. */
-const previewable = (r: Row) => plainPicture(r) || lookWay(r) !== null;
+const previewable = (r: Row) => (plainPicture(r) || lookWay(r) !== null) && (!isEncrypted(r.key) || (r.size ?? 0) <= LOOK_MAX);
+
+// ---------- an encrypted graph's files ----------
+// An encrypted graph's storage holds every file encrypted (".enc" after its name), so its address gives
+// nothing to draw. Roam's roamAlphaAPI.file.get gives the file back decrypted (measured 2026-12-24). The
+// decrypted file is kept in this window as a blob: address while it is in use, up to OPENED_MAX bytes in
+// all, the least recently used let go first. Looks made of it are kept in this window only, never on the
+// device, so they are made again after Roam restarts.
+const OPENED_MAX = 256 * 1024 * 1024, OPEN_WAIT = 60000;
+const opened = new Map<string, { url: string; size: number }>(); // least recently used first
+const opening = new Map<string, Promise<string | false>>();
+let openedBytes = 0;
+function decryptedSrc(r: Row): Promise<string | false> {
+  const known = opened.get(r.key);
+  if (known) { opened.delete(r.key); opened.set(r.key, known); return Promise.resolve(known.url); }
+  let p = opening.get(r.key);
+  if (!p) {
+    p = (async () => {
+      let t = 0;
+      try {
+        const file: Blob = await Promise.race([(window as any).roamAlphaAPI.file.get({ url: r.url }),
+          new Promise<never>((_, no) => { t = window.setTimeout(() => no(new Error('timed out')), OPEN_WAIT); })]);
+        const url = URL.createObjectURL(file);
+        opened.set(r.key, { url, size: file.size }); openedBytes += file.size;
+        for (const [k, o] of opened) {
+          if (openedBytes <= OPENED_MAX || k === r.key) break;
+          URL.revokeObjectURL(o.url); opened.delete(k); openedBytes -= o.size;
+        }
+        return url;
+      } catch { return false; } finally { clearTimeout(t); opening.delete(r.key); }
+    })();
+    opening.set(r.key, p);
+  }
+  return p;
+}
+/** Saves an encrypted graph's file, decrypted, under its own name (a download, as Roam's own link to it does). */
+export async function saveDecrypted(r: Row) {
+  const src = await decryptedSrc(r);
+  if (!src) return;
+  const a = h('a', { href: src, download: r.name, style: { display: 'none' } });
+  document.body.append(a); a.click(); a.remove();
+}
+/** Lets go of every decrypted file (the view is closed). */
+export function forgetDecrypted() { for (const o of opened.values()) URL.revokeObjectURL(o.url); opened.clear(); openedBytes = 0; }
+/** The address a file's bytes are read from: its own, or for an encrypted file the decrypted copy; false when there is none. */
+const bytesSrc = (r: Row): Promise<string | false> => (isEncrypted(r.key) ? decryptedSrc(r) : Promise.resolve(srcOfRow(r)));
 
 // ---------- a video's still ----------
 // Roam stores no thumbnails, so a video's still is its own first frame: decoded once by this
@@ -189,8 +233,10 @@ function decodeStill(url: string): Promise<string | false> {
 const looks = new Map<string, Look>();
 const lookOfStored = (s: string): Look => (s.startsWith('text:') ? { text: s.slice(5) } : { picture: s });
 async function makeLook(r: Row, way: LookWay): Promise<Look> {
-  if (way !== 'video' && (r.size ?? 0) > LOOK_MAX) return false;
-  const src = srcOfRow(r);
+  // an encrypted video is read whole too, to decrypt it
+  if ((way !== 'video' || isEncrypted(r.key)) && (r.size ?? 0) > LOOK_MAX) return false;
+  const src = await bytesSrc(r);
+  if (!src) return false;
   if (way === 'video') { const s = await decodeStill(src); return s ? { picture: s } : false; }
   if (way === 'html') return htmlLook(src);
   if (way === 'text') { const t = await textHead(src, r.ext, r.size); return t === false ? false : { text: t }; }
@@ -215,7 +261,11 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
   if (!p) {
     p = (async () => {
       try {
-        const saved = await getStill(r.key).catch(() => undefined);
+        // what an encrypted graph's file looks like stays in this window: nothing decrypted is written to the device
+        const keep = !isEncrypted(r.key);
+        // (and it waits its turn as a read from the device would: the element asking is put on the page first,
+        // and this promise is in stillsPending before it can end)
+        const saved = keep ? await getStill(r.key).catch(() => undefined) : await new Promise<undefined>((ok) => setTimeout(ok));
         // a text look with nothing in it (a web page read only to its first 8 KB, before) is made again
         if (saved && !(saved.startsWith('text:') && !saved.slice(5).trim())) { const l = lookOfStored(saved); looks.set(r.key, l); return l; }
         if (stillsRunning >= STILLS_AT_ONCE) await new Promise<void>((go) => stillsWaiting.push(go));
@@ -225,7 +275,7 @@ function stillOf(r: Row, wanted: () => boolean, make: () => Promise<Look>): Prom
           if (!(stillsWanted.get(r.key) ?? []).some((w) => w())) return undefined;
           const l = await make();
           looks.set(r.key, l);
-          if (l) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
+          if (l && keep) putStill(r.key, 'picture' in l ? l.picture : `text:${l.text}`).catch(() => {});
           return l;
         } finally { stillsRunning--; stillsWaiting.pop()?.(); }
       } finally { stillsPending.delete(r.key); stillsWanted.delete(r.key); }
@@ -265,12 +315,13 @@ function decodePicture(url: string): Promise<string | false> {
   });
 }
 /** Whether a picture is drawn from its small copy where a thumbnail would load more than `max` bytes. */
-const bigPicture = (r: Row, max: number) => plainPicture(r) && r.size != null && r.size > max && r.size <= LOOK_MAX;
+/** An encrypted picture always is: its small copy is made once, its whole file decrypted only for the preview. */
+const bigPicture = (r: Row, max: number) => plainPicture(r) && (isEncrypted(r.key) ? (r.size ?? 0) <= LOOK_MAX : r.size != null && r.size > max && r.size <= LOOK_MAX);
 /** A large picture's small copy, made the first time it is wanted; false when it can't be drawn. */
 function pictureStill(r: Row, wanted: () => boolean): Promise<Look | undefined> {
   const known = looks.get(r.key);
   if (known !== undefined) return Promise.resolve(known);
-  return stillOf(r, wanted, async () => { const s = await decodePicture(srcOfRow(r)); return s ? { picture: s } : false; });
+  return stillOf(r, wanted, async () => { const src = await bytesSrc(r); const s = src && await decodePicture(src); return s ? { picture: s } : false; });
 }
 /** The element for a large picture's thumbnail: its small copy, or its icon while that is made and when there is none. */
 function pictureStillEl(r: Row, cls: string): HTMLElement {
@@ -407,7 +458,7 @@ export class FilesView {
   /** Closes the delete confirmation, if it is open (on leaving the view and on unload). */
   private closeDialog: (() => void) | null = null;
 
-  destroy() { this.closeDialog?.(); this.sortRun++; this.sorting = false; this.ro.disconnect(); this.closePopover(); this.hidePreview(); this.progress(null); this.el.remove(); }
+  destroy() { forgetDecrypted(); this.closeDialog?.(); this.sortRun++; this.sorting = false; this.ro.disconnect(); this.closePopover(); this.hidePreview(); this.progress(null); this.el.remove(); }
 
   setRows(rows: Row[]) {
     this.rows = rows;
@@ -549,8 +600,8 @@ export class FilesView {
   private rowEl(r: Row): HTMLDivElement {
     // a file stored under another graph can't be deleted from here, so it can't be ticked
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
-    const thumb = plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, 'rfm-thumb')
-      : bigPicture(r, THUMB_MAX) ? pictureStillEl(r, 'rfm-thumb-icon')
+    const thumb = bigPicture(r, THUMB_MAX) ? pictureStillEl(r, 'rfm-thumb-icon')
+      : plainPicture(r) && r.size != null && r.size <= THUMB_MAX ? pictureEl(r, 'rfm-thumb')
       : lookWay(r) ? lookEl(r, 'rfm-thumb-icon')
       : h('span', { class: 'rfm-thumb-icon' }, icon(KIND_ICON[r.kind]));
     if (previewable(r)) this.previewOn(thumb, r);
@@ -571,13 +622,13 @@ export class FilesView {
   /** A file in the thumbnail view: its picture, then what the list's columns say about it. */
   private tileEl(r: Row): HTMLDivElement {
     const cb = h('input', { type: 'checkbox', checked: this.selected.has(r.key), disabled: !r.own, onChange: () => { cb.checked ? this.selected.add(r.key) : this.selected.delete(r.key); this.updateHeader(); } });
-    const open = !isEncrypted(r.key) && r.size != null && r.size <= GRID_THUMB_MAX;
-    const pic = plainPicture(r) && open ? pictureEl(r, '', icon(KIND_ICON[r.kind]))
-      : bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, 'rfm-tile-look')
+    const pic = bigPicture(r, GRID_THUMB_MAX) ? pictureStillEl(r, 'rfm-tile-look')
+      : plainPicture(r) && r.size != null && r.size <= GRID_THUMB_MAX ? pictureEl(r, '', icon(KIND_ICON[r.kind]))
       // a video plays in its tile with the browser's own controls; nothing of it is fetched until then. The
       // controls come when the pointer does (or with a click): at rest Roam's desktop app draws the player's
       // loading circle over the still for good, so a tile at rest is the still alone
-      : r.kind === 'video' && previewable(r) ? h('video', { src: srcOfRow(r), preload: 'none', playsinline: true })
+      // (an encrypted one is decrypted when it is to play)
+      : r.kind === 'video' && previewable(r) ? h('video', { src: isEncrypted(r.key) ? null : srcOfRow(r), preload: 'none', playsinline: true })
       // a photo the browser can't draw, a PDF's first page, a document's first lines
       : lookWay(r) && r.kind !== 'video' ? lookEl(r, 'rfm-tile-look', true)
       : icon(KIND_ICON[r.kind]);
@@ -588,8 +639,15 @@ export class FilesView {
     // a video this browser can't play gets its icon, as a file with no picture does
     if (pic instanceof HTMLVideoElement) pic.addEventListener('error', () => pic.replaceWith(icon(KIND_ICON[r.kind])));
     const n = r.uses.length;
-    const arm = () => { if (pic instanceof HTMLVideoElement && pic.isConnected) pic.controls = true; };
-    if (pic instanceof HTMLVideoElement) pic.addEventListener('click', () => { if (!pic.controls) { arm(); void pic.play().catch(() => {}); } });
+    const arm = () => { if (pic instanceof HTMLVideoElement && pic.isConnected && pic.getAttribute('src')) pic.controls = true; };
+    if (pic instanceof HTMLVideoElement) pic.addEventListener('click', () => {
+      if (pic.controls) return;
+      if (pic.getAttribute('src')) { arm(); void pic.play().catch(() => {}); return; }
+      void decryptedSrc(r).then((src) => {
+        if (!src || !pic.isConnected || pic.getAttribute('src')) return;
+        pic.src = src; arm(); void pic.play().catch(() => {});
+      });
+    });
     const picBox = h('div', { class: 'rfm-tile-pic', style: { height: `${Math.round(this.tileW * 0.75)}px` }, onClick: (e: Event) => { if (!(e.target as HTMLElement).closest('label, video')) this.actions.openFile(r); } }, pic,
       h('label', { class: `bp3-control bp3-checkbox rfm-tile-check${r.own ? '' : ' bp3-disabled'}` }, cb, h('span', { class: 'bp3-control-indicator' })));
     // the picture larger beside the tile, as in the list (a video plays in its tile instead)
@@ -695,10 +753,14 @@ export class FilesView {
       });
       return;
     }
-    this.showPreviewOf(el, r, null);
+    if (!isEncrypted(r.key)) return this.showPreviewOf(el, r, null, srcOfRow(r));
+    const asked = ++this.previewAsk;
+    void decryptedSrc(r).then((src) => {
+      if (src && asked === this.previewAsk && el.isConnected && el.matches(':hover')) this.showPreviewOf(el, r, null, src);
+    });
   }
   private previewAsk = 0;
-  private showPreviewOf(el: HTMLElement, r: Row, look: HTMLElement | null) {
+  private showPreviewOf(el: HTMLElement, r: Row, look: HTMLElement | null, src = '') {
     const a = el.getBoundingClientRect();
     const video = r.kind === 'video';
     // as large as the window leaves room for, up to PREVIEW_MAX, beside the thumbnail on the side with more room
@@ -716,8 +778,8 @@ export class FilesView {
     };
     // a video starts by itself without sound; its controls turn the sound on
     const media = look ?? (video
-      ? h('video', { class: 'rfm-preview-img rfm-preview-video', src: srcOfRow(r), autoplay: true, loop: true, playsinline: true, controls: true })
-      : h('img', { class: 'rfm-preview-img', src: srcOfRow(r), alt: '' }));
+      ? h('video', { class: 'rfm-preview-img rfm-preview-video', src, autoplay: true, loop: true, playsinline: true, controls: true })
+      : h('img', { class: 'rfm-preview-img', src, alt: '' }));
     if (media instanceof HTMLVideoElement) media.muted = true;
     if (media instanceof HTMLImageElement && media.complete && media.naturalWidth) requestAnimationFrame(place);
     else if (!(media instanceof HTMLImageElement || media instanceof HTMLVideoElement)) requestAnimationFrame(place);
@@ -772,9 +834,8 @@ export class FilesView {
   private dialogThumb(r: Row): HTMLElement {
     const iconEl = () => h('span', { class: 'rfm-delete-thumb rfm-thumb-icon' }, icon(KIND_ICON[r.kind]));
     let el: HTMLElement;
-    if (isEncrypted(r.key)) el = iconEl();
+    if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else if (plainPicture(r) && (r.size ?? Infinity) <= DIALOG_THUMB_MAX) el = pictureEl(r, 'rfm-delete-thumb', iconEl());
-    else if (bigPicture(r, DIALOG_THUMB_MAX)) el = pictureStillEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else if (lookWay(r)) el = lookEl(r, 'rfm-delete-thumb rfm-thumb-icon');
     else el = iconEl();
     if (previewable(r)) this.previewOn(el, r);

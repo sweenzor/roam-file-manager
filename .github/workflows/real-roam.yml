@@ -1,7 +1,8 @@
 # Runs the extension in Roam's real desktop app (Linux build, under Xvfb), signed in to a hosted test
 # graph: uploads test files, checks they are listed, found as unused and deleted only on confirmation.
-# Then the same in a new local graph, whose files Roam's desktop app keeps on the computer.
-# See test/real-roam/run.mjs and test/real-roam/local.mjs.
+# Then the same in a new local graph, whose files Roam's desktop app keeps on the computer, and the
+# thumbnails and previews in the account's encrypted graph.
+# See test/real-roam/run.mjs, test/real-roam/local.mjs and test/real-roam/encrypted.mjs.
 #
 # Needs two repository secrets (Settings > Secrets and variables > Actions): ROAM_EMAIL and
 # ROAM_PASSWORD, for a Roam account that can open the test graph. Optional repository variable
@@ -76,7 +77,7 @@ jobs:
           [ -f "$deb" ] || curl -fsSL -o "$deb" "https://roam-electron-deploy.s3.us-east-2.amazonaws.com/roam-research_${ROAM_VERSION}_amd64.deb"
           echo "$(echo "$ROAM_DEB_SHA512" | base64 -d | od -An -v -tx1 | tr -d ' \n')  $deb" | sha512sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "$deb" xvfb
+          sudo apt-get install -y -qq "$deb" xvfb xdotool x11-utils
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
 
       - name: Run the extension in real Roam
@@ -101,9 +102,20 @@ jobs:
           pgrep -x Xvfb >/dev/null || { Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 1; }
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/local.mjs
 
+      # The account's encrypted graph: its files are stored encrypted, Files shows them decrypted
+      - name: Run the extension in an encrypted graph
+        if: always() && steps.creds.outputs.ok == 'true'
+        env:
+          ROAM_EMAIL: ${{ secrets.ROAM_EMAIL }}
+          ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
+        run: |
+          export DISPLAY=:99
+          pgrep -x Xvfb >/dev/null || { Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 1; }
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" timeout -k 30 600 node test/real-roam/encrypted.mjs
+
       - name: Summary
         if: always() && steps.creds.outputs.ok == 'true'
-        run: 'for f in "$OUT/RESULTS.md" "$OUT/local/RESULTS.md"; do [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true'
+        run: 'for f in "$OUT/RESULTS.md" "$OUT/local/RESULTS.md" "$OUT/encrypted/RESULTS.md"; do [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true'
 
       - uses: actions/upload-artifact@v4
         if: always() && steps.creds.outputs.ok == 'true'

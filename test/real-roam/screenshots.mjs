@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   roam, log, sleep, evalIn, serve, stopServing, launchRoam, killRoam, waitFor, signIn, openGraph,
-  dismissDialogs, loadDevExtension, extensionLoaded,
+  dismissDialogs, loadDevExtension, extensionLoaded, openEncryptedGraph, encryptionPassword,
 } from './roam.mjs';
 import { buildDemoFiles } from './demo-files.mjs';
 
@@ -420,6 +420,48 @@ async function local() {
   await snap('local', await downTo());
 }
 
+/** 11. An encrypted graph: its files are stored encrypted, and Files shows them decrypted through
+ *  roamAlphaAPI.file.get. The test account's encrypted graph (made by encrypted.mjs); the demo pictures
+ *  are uploaded to one page there and removed again afterwards. */
+const ENCRYPTED_PAGE = 'Kitchen renovation';
+const ENCRYPTED_FILES = ['kitchen-floor-plan.png', 'north-wall-elevation.png', 'paint-shortlist.png', 'worktop-samples.jpg', 'tile-samples.jpg', 'budget-chart.png', 'joinery-quote.pdf', 'budget.csv'];
+/** Removes the demo page and the demo uploads of the encrypted graph (this run's, or an earlier run's). */
+const cleanEncrypted = () => evalIn(async ([title, names]) => {
+  const api = window.roamAlphaAPI; let n = 0;
+  const uid = api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', title);
+  if (uid) await api.data.page.delete({ page: { uid } });
+  for (const f of await api.file.list().catch(() => [])) if (names.includes(f.filename)) { try { await api.file.delete({ url: f.url }); n++; } catch { /* gone */ } }
+  return n;
+}, [ENCRYPTED_PAGE, ENCRYPTED_FILES]);
+async function encrypted() {
+  await openEncryptedGraph(encryptionPassword(PASSWORD));
+  await loadDevExtension();
+  await dismissDialogs();
+  await cleanEncrypted();
+  await roam.page.evaluate(`window.__rfmDemoFiles = ${buildDemoFiles.toString()}; undefined`);
+  await evalIn(async ([title, names]) => {
+    const api = window.roamAlphaAPI;
+    const all = await window.__rfmDemoFiles();
+    delete window.__rfmDemoFiles;
+    const pageUid = api.util.generateUID();
+    await api.data.page.create({ page: { title, uid: pageUid } });
+    for (const [order, name] of names.entries()) {
+      const md = await api.file.upload({ file: all[name], toast: { hide: true } });
+      await api.data.block.create({ location: { 'parent-uid': pageUid, order }, block: { string: md.trim() } });
+    }
+  }, [ENCRYPTED_PAGE, ENCRYPTED_FILES]);
+  await openFiles();
+  if (!(await evalIn((v) => document.querySelector(v).classList.contains('rfm-grid'), VIEW))) await roam.page.click(`${VIEW} .rfm-grid-button`);
+  await waitFor('every encrypted demo file as a tile', () => evalIn((v) => document.querySelectorAll(`${v} .rfm-tile`).length, VIEW).then((n) => n >= ENCRYPTED_FILES.length), 30000);
+  await waitFor('every encrypted demo file drawn', () => evalIn((v) => { const tiles = [...document.querySelectorAll(`${v} .rfm-tile`)]; return tiles.length > 0 && tiles.every((t) => t.querySelector('.rfm-text') || [...t.querySelectorAll('.rfm-tile-pic img')].some((i) => i.complete && i.naturalWidth > 0)); }, VIEW), 90000);
+  await parkMouse();
+  await snap('encrypted', await boxOf(`${VIEW} .rm-pages-toolbar, ${VIEW} .rfm-tile`, 12));
+  await roam.page.click(`${VIEW} .rfm-grid-button`);
+  await sleep(500);
+  await closeFiles();
+  await cleanEncrypted();
+}
+
 let failure = '';
 try { await main(); } catch (e) { failure = e.message.split('\n')[0]; log('ERROR', e.stack ?? e.message); if (roam.page && roam.signedIn && cdp) await snap('debug-error').catch(() => {}); }
 // leave the test graph as it was: no demo pages, no demo files
@@ -442,6 +484,10 @@ try {
   }
 } catch (e) { log('cleanup failed', e.message.split('\n')[0]); }
 if (!failure) try { await local(); } catch (e) { failure = `local graph: ${e.message.split('\n')[0]}`; log('ERROR', e.stack ?? e.message); if (roam.page && roam.signedIn && cdp) await snap('debug-error-local').catch(() => {}); }
+if (!failure) {
+  try { await encrypted(); } catch (e) { failure = `encrypted graph: ${e.message.split('\n')[0]}`; log('ERROR', e.stack ?? e.message); if (roam.page && roam.signedIn && cdp) await snap('debug-error-encrypted').catch(() => {}); }
+  try { await cleanEncrypted(); } catch { /* the graph didn't open */ }
+}
 await killRoam('SIGTERM').catch(() => {});
 stopServing();
 log(failure ? `FAILED: ${failure}` : 'DONE', '->', OUT);
