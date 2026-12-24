@@ -160,7 +160,8 @@ ones, as in any graph. This needs Roam's desktop app: a browser doesn't have a l
 
 In an encrypted graph Roam stores every file encrypted, so its address in Roam's file storage gives
 nothing to show. File Manager asks Roam for the file itself, which Roam decrypts with your graph's
-password, and shows thumbnails and previews as in any graph.
+password, and shows thumbnails and previews as in any graph. Clicking a file's name saves it, decrypted,
+as Roam does when you click its link in a block.
 
 ![Thumbnails in an encrypted graph: floor plans, paint and worktop samples, a chart, a PDF quote and a spreadsheet's first lines](https://raw.githubusercontent.com/sweenzor/roam-file-manager/bdd2b20c1b103aeb0be9e69ec342e0eb0699cd33/docs/images/encrypted.png)
 

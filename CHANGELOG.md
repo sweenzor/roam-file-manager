@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Encrypted graphs: thumbnails, the list's pictures, hover previews, videos that play in their tile and the pictures in the delete confirmation, as in any graph. Roam stores an encrypted graph's files encrypted, so they showed their icon before; File Manager now asks Roam for each file decrypted (`roamAlphaAPI.file.get`). Pictures made of an encrypted graph's files are kept only while Roam is open, never on the device.
+- Encrypted graphs: thumbnails, the list's pictures, hover previews, videos that play in their tile and the pictures in the delete confirmation, as in any graph. Roam stores an encrypted graph's files encrypted, so they showed their icon before; File Manager now asks Roam for each file decrypted (`roamAlphaAPI.file.get`). Pictures made of an encrypted graph's files are kept only while Roam is open, never on the device. Clicking an encrypted file's name saves it decrypted, as Roam does for its link in a block; before, it opened the encrypted file.
 
 ## 0.2.0
 
