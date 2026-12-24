@@ -264,12 +264,24 @@ export async function openEncryptedGraph(password, { graph = ENCRYPTED_GRAPH, ma
     }
     return false;
   };
+  // a change of address alone doesn't always switch graphs (from a local graph, for one): then Roam is reloaded
   await roam.page.goto(`${APP_URL}/${graph}`);
   let how = 'opened';
-  if (!(await wait(30))) {
-    if (!make) throw new Error(`the encrypted graph ${graph} did not open`);
+  if (!(await wait(10))) { await roam.page.reload().catch(() => {}); await sleep(3000); }
+  if (!(await wait(25))) {
     await roam.page.goto(APP_URL);
     await waitFor('the graph list', () => evalIn(() => /hosted graphs/i.test(document.body.innerText)), 60000);
+    await sleep(2000);
+    // a graph the list has is never made again: it is opened from there
+    const listed = await evalIn((g) => [...document.querySelectorAll('button, a, .bp3-button, span, div')].some((e) => e.children.length === 0 && e.textContent.trim() === g), graph);
+    if (listed || !make) {
+      await evalIn((g) => [...document.querySelectorAll('button, a, .bp3-button, span, div')].find((e) => e.children.length === 0 && e.textContent.trim() === g)?.click(), graph);
+      if (!(await wait(30))) throw new Error(`the encrypted graph ${graph} did not open${listed ? '' : ' (it is not on the graph list)'}`);
+      roam.signedIn = true;
+      await dismissDialogs();
+      log('encrypted graph opened from the graph list');
+      return how;
+    }
     await roam.page.locator('button', { hasText: /^Create Graph$/ }).first().click();
     const name = roam.page.locator('input[placeholder="New Hosted Graph Name"]');
     await name.waitFor({ timeout: 10000 });
