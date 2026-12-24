@@ -206,6 +206,34 @@ try {
   await evalIn((d) => document.querySelector(`${d} .cancel-button`).click(), DIALOG);
   await sleep(1000);
 
+  // ---- PROBE (temporary): what opening a file does in Roam's desktop app ----
+  {
+    const targets = async () => (await (await fetch('http://127.0.0.1:9222/json')).json()).map((t) => `${t.type} ${t.url.slice(0, 40)}`);
+    const procs = () => execFileSync('sh', ['-c', 'ps -eo comm,args | grep -iE "xdg-open|gio|firefox|chrom|sensible" | grep -v grep | cut -c1-120 || true'], { encoding: 'utf8' });
+    log('PROBE targets before', JSON.stringify(await targets()));
+    await evalIn(([ROW, name]) => [...document.querySelectorAll(ROW)].find((r) => r.querySelector('.rm-pages-title-text')?.textContent.trim() === name)?.querySelector('.rm-pages-title-text').click(), [ROW, NAMES.picture]);
+    await sleep(3000);
+    log('PROBE targets after clicking the name (https)', JSON.stringify(await targets()), procs());
+    const r1 = await evalIn(async (url) => {
+      const f = await window.roamAlphaAPI.file.get({ url });
+      const u = URL.createObjectURL(f);
+      const w = window.open(u, '_blank');
+      return { opened: !!w, closed: w ? w.closed : null };
+    }, made.urls[NAMES.picture]);
+    await sleep(3000);
+    log('PROBE window.open(blob) ->', JSON.stringify(r1), JSON.stringify(await targets()), procs());
+    const r2 = await evalIn(async (url) => {
+      const f = await window.roamAlphaAPI.file.get({ url });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove();
+      return true;
+    }, made.urls[NAMES.pdf]);
+    await sleep(3000);
+    log('PROBE <a target=_blank> blob pdf ->', JSON.stringify(r2), JSON.stringify(await targets()), procs());
+    // how Roam itself opens a picture in a block: what does a click on it do?
+    log('PROBE electron', JSON.stringify(await evalIn(() => ({ ua: navigator.userAgent.slice(-80), keys: Object.keys(window).filter((k) => /electron|roamElectron|ipc|desktop/i.test(k)).slice(0, 20) }))));
+    for (const p of roam.browser.contexts()[0].pages()) if (p !== roam.page) { log('PROBE other page', p.url().slice(0, 60)); await p.close().catch(() => {}); }
+  }
+
   // ---- kept on the device ----
   if (watched) {
     const before = await countGets();
